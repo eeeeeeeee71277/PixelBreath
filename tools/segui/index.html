@@ -104,7 +104,14 @@
   .dock-h b{font-weight:700}
   #busyText{font-size:11px;color:var(--acc)}
   #pvScaleV{font-size:11px;min-width:22px;text-align:center}
-  #liveBody{height:320px;min-height:120px;max-height:70vh;overflow:auto;resize:vertical;display:flex;background:var(--bg-0)}
+  #liveCard .dock-h{cursor:move;touch-action:none;user-select:none}
+  #liveCard .dock-h b{white-space:nowrap}
+  #liveCard .grip{position:absolute;bottom:0;width:18px;height:18px;touch-action:none;color:var(--acc);font-size:16px}
+  #pvLeft{left:0;cursor:nesw-resize}
+  #pvRight{right:0;cursor:nwse-resize}
+  #liveCard #report{padding:0 20px 8px;min-height:18px}
+  #liveCard #busyText{min-width:0;overflow:hidden;white-space:nowrap}
+  #liveBody{height:320px;overflow:auto;display:flex;background:var(--bg-0)}
   #pv{image-rendering:pixelated;cursor:pointer;margin:auto;flex:none}
   #pvEmpty{margin:auto;color:var(--fg-3)}
   .transport{display:flex;flex-direction:column;gap:8px;padding:8px 10px;border-top:1px solid var(--line)}
@@ -175,6 +182,7 @@
   .crow input[type=range]{width:100%}
   .crow .cv{height:22px;display:grid;place-items:center;background:var(--bg-0);color:var(--fg);font:11px var(--mono);clip-path:var(--px)}
   .crow select,.crow>label{grid-column:2/4}
+  #curveCtl .crow>label{grid-column:1}
   .crow .dirv{grid-column:3;color:var(--fg-3);font-size:11px}
   .crow button{justify-self:start}
   #tileHint{margin-top:10px}
@@ -197,6 +205,25 @@
   .ptypes button:hover{box-shadow:inset 0 0 0 1px var(--acc-line);color:var(--acc)}
   #exportDlg .row{margin:4px 0 12px}
   #exportResult button{margin-top:8px}
+  #under{width:min(1020px,95vw);max-height:96vh;border:1px solid var(--line-2);background:var(--bg-2);color:var(--fg);padding:18px;overflow:auto}
+  #under::backdrop{background:#08090bcc}
+  #under p,#uInfo{color:var(--fg-2);line-height:1.6}
+  #under header{font-size:16px;color:var(--acc)}
+  #under .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:14px}
+  #uInk{display:inline-block;width:12px;height:12px;border:1px solid var(--fg-2)}
+  .uPanes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;text-align:center}
+  .uPanes div{background:var(--checker) 0 0/18px 18px;overflow:hidden}
+  .uPanes b{display:block;background:var(--bg-3);padding:7px}
+  .uPanes canvas{image-rendering:pixelated;display:block;margin:auto;max-width:100%;max-height:50vh}
+  #uSrc{cursor:crosshair}
+  #uChoices{grid-template-columns:repeat(4,minmax(0,1fr))}
+  #uChoices button{display:block;height:auto;min-width:0;padding:2px;background:var(--checker) 0 0/18px 18px}
+  #uChoices button[aria-pressed=true]{outline:2px solid var(--acc);outline-offset:1px;color:var(--acc)}
+  #uChoices canvas,.uPanes canvas{height:auto;object-fit:contain}
+  #under .uPanes[hidden]{display:none}
+  #under .uTools{margin:8px 0 12px}
+  #uLegend{color:var(--fg-2);font-size:12px}
+  #under p{margin:6px 0}
 </style>
 </head>
 <body>
@@ -233,7 +260,7 @@
 <div id="optbar">
   <span id="toolName"></span>
   <span id="cutOpts">
-    <label title="加 / 减像素的笔刷大小">笔刷 <input type="range" id="brush" min="0" max="4" value="1"><span id="brushv" class="v">1</span></label>
+    <label title="加 / 减像素的笔刷大小">笔刷 <input type="range" id="brush" min="0" max="16" value="1"><span id="brushv" class="v">3</span></label>
     <label id="tolLab" title="0 = 只选和点的那个像素完全相同的颜色；调大会把相近的深浅色一起选上">颜色宽容度 <input type="range" id="tol" min="0" max="150" step="5" value="0"><span id="tolv" class="v">0</span></label>
     <label id="smartLab" style="display:none" title="选取范围：1 = 只选点到的那一种颜色；越大，越多深浅相近的颜色算作同一块。在图上按住 Alt 滚滚轮，或按 [ ] 也能调">选取范围 <input type="range" id="smartLv" min="1" max="5" value="3"><span id="smartLvv" class="v">3</span></label>
   </span>
@@ -242,6 +269,7 @@
     <label>颜色 <span id="inkSw" title="当前颜色（在右侧色板里点，或用吸管）"></span></label>
     <label>显示 <select id="lview"><option value="dim">其他图层变淡</option><option value="all">全部正常</option><option value="solo">只看当前图层</option></select></label>
     <button id="l_body" class="sm" title="编辑抠走部件后剩下的底图"><i data-i="body"></i>身体图层</button>
+    <button id="l_guide" class="sm">多模式补底</button>
     <button id="l_fill" class="sm" title="沿着已有的色块和线条补上部件遮住的地方"><i data-i="fill"></i>自动补洞</button>
     <button id="l_reset" class="sm" title="丢掉当前图层的手改，还原成刚抠出来的样子"><i data-i="refresh"></i>还原图层</button>
     <span id="layerInfo" class="mut"></span>
@@ -267,7 +295,7 @@
     <button id="pKey" class="sm" title="在这一帧记下现在的姿势（K）"><i data-i="key"></i>设关键帧</button>
     <button id="pDel" class="sm ghost" title="删除这一帧的关键帧"><i data-i="trash"></i></button>
     <button id="pClear" class="sm ghost" title="删除这个部件的全部关键帧">全部删除</button>
-    <label id="pSegsLab" hidden title="骨骼分成几段：段越多，能弯的地方越多（骨骼上的每个蓝色方块都能拖）">关节 <select id="pSegs"><option value="2">2 段</option><option value="3">3 段</option><option value="4">4 段</option><option value="5">5 段</option><option value="6">6 段</option></select></label>
+    <label id="pSegsLab" hidden title="骨骼分成几段：段越多，能弯的地方越多（骨骼上的每个蓝色方块都能拖）">关节 <select id="pSegs"><option value="2">2 段</option><option value="3">3 段</option><option value="4">4 段</option><option value="5">5 段</option><option value="6">6 段</option><option value="7">7 段</option><option value="8">8 段</option><option value="9">9 段</option><option value="10">10 段</option><option value="11">11 段</option><option value="12">12 段</option></select>　关节硬度 <input type="range" min="0" max="100" step="5" id="pFocus"><span id="pFocusV"></span></label>
     <label id="pFollowLab" title="跟随：摆出来的动作带动部件，末端会慢半拍、甩过头再回来。0 = 完全跟着姿势走，不甩">跟随 <input type="range" id="pFollow" min="0" max="2" step="0.1" value="1"><span id="pFollowv" class="v">1.0</span></label>
     <button id="pRoom" class="sm pri" hidden title="摆出来的部件伸出了画布边缘，伸出去的部分会被裁掉。点一下给画布四周多留空间（右侧「全局」里的「画布外扩」）"></button>
     <span id="pInfo" class="mut"></span><span id="pBend" class="mut"></span>
@@ -382,12 +410,13 @@
     </div>
   </section>
   <section id="liveCard">
-    <div class="dock-h"><b>预览</b><span id="busyText"></span><span class="grow"></span>
+    <div class="dock-h" title="拖动标题栏移动，双击复位"><b>预览</b><span id="busyText"></span><span class="grow"></span>
       <button id="pvMinus" class="ghost sm icon" title="缩小预览"><i data-i="minus"></i></button><span id="pvScaleV" class="num mut">×2</span><button id="pvPlus" class="ghost sm icon" title="放大预览"><i data-i="plus"></i></button>
       <button id="preview" class="ghost sm icon" title="重新渲染预览"><i data-i="refresh"></i></button>
+      <button id="pvReset" class="sm ghost">复位</button>
       <button id="pvFold" class="ghost sm icon" title="收起 / 展开预览"><i data-i="chevu"></i></button></div>
     <div id="pvBody">
-      <div id="liveBody" title="点画面 = 播放 / 暂停；拖右下角改高度"><canvas id="pv" width="1" height="1" hidden></canvas><div id="pvEmpty">预览生成中…</div></div>
+      <div id="liveBody" title="点画面 = 播放 / 暂停；拖左下角或右下角调整大小"><canvas id="pv" width="1" height="1" hidden></canvas><div id="pvEmpty">预览生成中…</div></div>
       <div id="pvNote" hidden></div>
       <div class="transport">
         <div class="trow">
@@ -406,6 +435,8 @@
         </div>
       </div>
       <div id="report"></div>
+      <span id="pvLeft" class="grip" title="拖动调整大小">◣</span>
+      <span id="pvRight" class="grip" title="拖动调整大小">◢</span>
     </div>
   </section>
   <div class="zoomchip" title="画布放大倍数：Ctrl+滚轮 在鼠标位置放大缩小，0 = 适合窗口，按住空格或鼠标中键拖动画面"><i data-i="minus"></i><input type="range" id="zoom" min="2" max="24" value="5"><i data-i="plus"></i><span class="num"><span id="zoomv">5</span>×</span></div>
@@ -421,6 +452,37 @@
     <section class="panel" id="motionCard">
       <div class="ph"><b>属性</b><span id="curName"></span></div>
       <div class="pb">
+        <div id="effects" hidden style="border-bottom:1px solid var(--line);padding:6px 0 10px;margin-bottom:8px">
+          <b>通用设置</b>
+          <div id="pixelOptions">
+            <div class="row"><label><input type="checkbox" id="boneShow"> 动作热区</label>
+              <label><input type="checkbox" id="boneGhost"> 姿势重影</label></div>
+            <div class="hint" id="boneInfo" hidden></div>
+            <div class="row"><label for="pixelStep">像素移动</label>
+              <select id="pixelStep"><option value="1">逐帧</option><option value="2">每 2 帧一动</option><option value="3">每 3 帧一动</option><option value="4">每 4 帧一动</option></select>
+            </div>
+            <div class="row"><label for="fillChoice">补底模式</label>
+              <select id="fillChoice"></select><button id="openFill" class="sm">试补</button>
+            </div>
+            <div class="hint" id="fillTip">试补可预览动作，应用后才改底图。</div>
+          </div>
+          <div id="bodyHint" class="hint" hidden>此区域直接绘入底图，可加阴影。移动和补底需要独立图层。</div>
+          <div class="row" id="inkRow"><label for="inkMode">线条保护</label>
+            <select id="inkMode"><option value="off">关闭</option><option value="basic">保护衣褶与描边</option><option value="curve">曲线跟随</option></select></div>
+            <div id="curveCtl" hidden>
+              <div class="crow"><label for="curveGap" class="cl">最大断口</label><input id="curveGap" type="range" min="1" max="8"><span class="cv" id="gapVal"></span></div>
+              <div class="crow"><label for="curveSmooth" class="cl">平滑程度</label><input id="curveSmooth" type="range" min="0" max="2" step="0.1"><span class="cv" id="smoothVal"></span></div>
+              <label><input type="checkbox" id="curveTone"> 保留线条深浅</label>
+              <div class="hint">只连接部件内部的细线。若误连衣褶，请调小最大断口。</div>
+            </div>
+          <label><input type="checkbox" id="shadeOn"> 独立阴影</label>
+          <div id="shadeCtl" hidden>
+            <div class="row"><select id="shadeMode"><option value="rim">部件内缘</option><option value="solid">整个部件</option><option value="cast">投到底图</option></select><input type="color" id="shadeColor" aria-label="阴影颜色"></div>
+            <div class="row">强度 <input type="range" id="shadeAlpha" min="0" max="100"><span id="shadeVal"></span></div>
+            <div class="row" id="shadeDir">偏移 X <input id="shadeX" type="number" min="-32" max="32" style="width:54px"> Y <input id="shadeY" type="number" min="-32" max="32" style="width:54px"></div>
+            <label><input type="checkbox" id="rawView"> 预览原始动作</label>
+          </div>
+        </div>
         <div class="tiles" id="tiles"></div>
         <div id="ctl"></div>
         <div class="hint" id="tileHint"></div>
@@ -472,6 +534,34 @@
   </div>
   <div class="df"><button id="exportGif" class="pri"><i data-i="export"></i>导出 GIF</button></div>
 </div></div>
+<dialog id="under">
+  <header><b>多模式补底</b>　<select id="uPart" aria-label="部件"></select></header>
+  <p id="uTip">在左图沿遮挡边界点两下或多下。只处理首尾点之间的范围，取样侧补色，另一侧留透明。不画线则补整个部件。</p>
+  <div class="row uTools">
+    <button id="uCompare" aria-pressed="false">四种模式并排</button>
+    <label id="uDiffLab" hidden><input id="uDiff" type="checkbox"> 只看模式差异</label>
+    <label><input id="uOnly" type="checkbox"> 只看改动</label>
+    <label><input id="uTint" type="checkbox"> 高亮改动</label>
+    <span id="uLegend">青色为补色，橙色为擦除</span>
+  </div>
+  <div class="uPanes" id="uNormal">
+    <div><b>原图 · 点选边界</b><canvas id="uSrc"></canvas></div>
+    <div><b>修补前 · 底图</b><canvas id="uBefore"></canvas></div>
+    <div><b id="uView">修补后 · 底图</b><canvas id="uOut"></canvas></div>
+  </div>
+  <div class="uPanes" id="uChoices" hidden></div>
+  <div class="row">
+    <label>取样侧 <select id="uSide"><option value="right">右侧</option><option value="left">左侧</option><option value="up">上方</option><option value="down">下方</option></select></label>
+    <label>向内跳过 <input id="uInset" type="number" min="0" max="12" value="1" style="width:52px"> 格</label>
+    <label>补底模式 <select id="uMethod"><option value="tone">邻域取色</option><option value="texture">延续纹理</option><option value="solid">当前笔色平涂</option><option value="clear">保留透明</option></select></label><label>取样深度 <input id="uDepth" type="number" min="1" max="16" value="4" style="width:48px" disabled></label>
+    <label><input id="uEdge" type="checkbox">用当前笔色描边 <i id="uInk"></i></label>
+    <label><input id="uReplace" type="checkbox">覆盖已有修补</label>
+  </div>
+  <div class="row"><button id="uUndo">退一点</button><button id="uClear">清除边界</button>
+    <button id="uPlay">试播动作</button><span id="uInfo" role="status"></span>
+    <button id="uCancel" style="margin-left:auto">取消</button><button id="uApply" class="pri">应用到底图</button>
+  </div>
+</dialog>
 <script>
 const $ = id => document.getElementById(id);
 /* In-page yes/no question. window.confirm() is silently blocked (returns false) in embedded browsers such as the
@@ -527,6 +617,91 @@ const esc = t => String(t).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(
 /* ---------- canvas ---------- */
 const cv = $('cv'), ctx = cv.getContext('2d');
 function resize(){ cv.width = viewW()*zoom; cv.height = viewH()*zoom; fx.width = cv.width; fx.height = cv.height; draw(); }
+// Canvas overlays are transient. Never add the preview to spec(), history or exports.
+let footprint=null, guideSeq=0, guideTimer=0;
+function guidePart(){
+  const p=parts[cur];
+  return mode==='cut' && !editBreath && p && isLayer(p) &&
+    (arrowDrag||pivotDrag||$('boneShow').checked) ? p : null;
+}
+function queueGuide(){
+  clearTimeout(guideTimer);
+  const id=++guideSeq, p=guidePart();
+  footprint=null;
+  $('boneInfo').hidden=!p;
+  if(!p || (!p.mask.length&&!hasPx(p))){$('boneInfo').hidden=true;return;}
+  if(!arrowDrag && !pivotDrag)$('boneInfo').textContent='正在计算部件变化…';
+  guideTimer=setTimeout(async()=>{
+    try{
+      const draft=spec(), layer=draft.parts.find(q=>q.name===p.name);
+      if(!layer)return;
+      if(arrowDrag?.part===p){
+        const {a,b,pts}=arrowDrag;
+        const path=!straightAxis(p) && smoothPath(pts.map(([x,y])=>[x-.5,y-.5]));
+        if(!path && Math.hypot(b[0]-a[0],b[1]-a[1])<2)return;
+        Object.assign(layer,{arrowAuto:false,path:path||undefined,
+          root:path?path[0].map(Math.round):a,tip:path?path[path.length-1].map(Math.round):b});
+      }
+      const result=await api('/api/influence',{spec:draft,part:p.name});
+      if(id!==guideSeq || p!==guidePart())return;
+      const heat=new Image(),pose=new Image();
+      heat.src='data:image/png;base64,'+result.heat;
+      pose.src='data:image/png;base64,'+result.pose;
+      await Promise.all([heat.decode(),pose.decode()]);
+      if(id!==guideSeq || p!==guidePart())return;
+      footprint={p,heat,pose};
+      $('boneInfo').textContent=result.count ?
+        PB.t('相对首帧共变化 {0} 格，越红越频繁。重影为变化最多的第 {1} 帧。',result.count,result.peak+1) :
+        '整段动作没有像素变化，请检查动作幅度和选区。';
+      draw();
+    }catch(e){if(id===guideSeq)$('boneInfo').textContent=e.message;}
+  },180);
+}
+function drawGuide(p){
+  ctx.save();
+  const dragging=arrowDrag||pivotDrag;
+  if(footprint?.p===p){
+    if($('boneGhost').checked){
+      ctx.globalAlpha=.62;ctx.drawImage(footprint.pose,0,0,cv.width,cv.height);
+    }else ctx.drawImage(footprint.heat,0,0,cv.width,cv.height);
+  }else if(dragging){
+    const root=arrowDrag?.a || (p.motion.rigid?p.root:p.pivot);
+    const end=arrowDrag?.b || p.tip || root;
+    const [dx,dy]=[end[0]-root[0],end[1]-root[1]], len=Math.max(1,Math.hypot(dx,dy));
+    const cells=pixelsOf(p), radial=p.motion.action==='ripple', rigid=p.motion.rigid||p.motion.type==='swing';
+    let far=1;
+    if(rigid)for(const [x,y] of cells)far=Math.max(far,Math.hypot(x-root[0],y-root[1]));
+    for(const [x,y] of cells){
+      if(!hasPx(p)&&!opaque([x,y]))continue;
+      const u=x-root[0],v=y-root[1];
+      let f=radial?1-Math.hypot(x-end[0],y-end[1])/(p.motion.radius||32):
+        rigid?Math.hypot(u,v)/far:(u*dx+v*dy)/(len*len);
+      f=Math.min(1,Math.max(0,f));
+      if(p.motion.action==='inflate')f=4*f*(1-f);
+      if(!f)continue;
+      ctx.fillStyle=f>.66?'#ff5536':f>.33?'#ffae2e':'#36d1c2';
+      ctx.globalAlpha=.27+.46*f;ctx.fillRect(x*zoom,y*zoom,zoom,zoom);
+    }
+    $('boneInfo').hidden=false;
+    $('boneInfo').textContent='拖动估算：青色较弱，橙红较强。松手后计算实际变化。';
+  }
+  ctx.restore();
+}
+function drawPins(p){
+  const a=arrowDrag?.a || (p.motion.type==='swing'?p.pivot:p.root);
+  const b=arrowDrag?.b || p.tip;
+  if(!a || (!usesArrow(p)&&p.motion.type!=='swing'))return;
+  ctx.save();
+  for(const [q,color] of [[a,'#4ce8d1'],[b,'#ff784b']]){
+    if(!q)continue;
+    ctx.beginPath();ctx.arc((q[0]+.5)*zoom,(q[1]+.5)*zoom,5,0,2*Math.PI);
+    ctx.fillStyle=color;ctx.fill();ctx.lineWidth=2;ctx.strokeStyle='#141920';ctx.stroke();
+  }
+  ctx.restore();
+}
+$('boneShow').onchange=()=>{if(!$('boneShow').checked)$('boneGhost').checked=false;queueGuide();draw();};
+$('boneGhost').onchange=()=>{$('boneShow').checked=true;if(!footprint)queueGuide();draw();};
+
 function draw(){
   if(!img.width) return; fxSoon(true);
   ctx.clearRect(0,0,cv.width,cv.height);
@@ -538,11 +713,13 @@ function draw(){
   if(mode==='layer'){ drawLayers(); return; }
   ctx.imageSmoothingEnabled = false; ctx.drawImage(img,0,0,cv.width,cv.height);
   // parts: the selected one gets a wash and a solid outline, the others only a faint outline (the art stays readable)
+  const focus=guidePart();
+  if(focus)drawGuide(focus);
   if($('showMasks').checked && breathPart.mask.length){
     if(editBreath){ ctx.globalAlpha = 0.32; ctx.fillStyle = '#7dd3fc'; breathPart.mask.forEach(([x,y])=>ctx.fillRect(x*zoom,y*zoom,zoom,zoom)); }
     outline(breathPart.mask, '#7dd3fc', editBreath ? 1 : 0.28);
   }
-  if($('showMasks').checked) parts.forEach((p,i)=>{
+  if($('showMasks').checked && !focus) parts.forEach((p,i)=>{
     if(i===cur && !editBreath){ ctx.globalAlpha = 0.3; ctx.fillStyle = p.color; p.mask.forEach(([x,y])=>ctx.fillRect(x*zoom,y*zoom,zoom,zoom)); }
     outline(p.mask, p.color, i===cur && !editBreath ? 1 : 0.5);
   });
@@ -553,14 +730,24 @@ function draw(){
     ctx.strokeStyle='#fff'; ctx.lineWidth=big?3:2; ctx.beginPath(); ctx.arc(cx,cy,r,0,6.3); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(cx-r*1.5,cy); ctx.lineTo(cx+r*1.5,cy); ctx.moveTo(cx,cy-r*1.5); ctx.lineTo(cx,cy+r*1.5); ctx.lineWidth=1.5; ctx.stroke();
     ctx.fillStyle=p.color; ctx.beginPath(); ctx.arc(cx,cy,zoom*0.55,0,6.3); ctx.fill(); }});
-  parts.forEach((p,i)=>{ if(p.motion.type==='phys' && p.root && p.tip && (p.mask.length || p.px)){
-    if(p.path && !p.arrowAuto) drawBone(p.path, p.color, i===cur); else drawArrow(p.root, p.tip, p.color, p.arrowAuto, i===cur); } });
+  parts.forEach((p,i)=>{ if(focus && p!==focus)return;
+    if(arrowDrag?.part===p)p={...p,root:arrowDrag.a,tip:arrowDrag.b};
+    if(usesArrow(p) && p.root && p.tip && (p.mask.length || p.px)){
+    if(i===cur && p.motion.action==='ripple'){
+      ctx.save();ctx.strokeStyle='#ffba44';ctx.lineWidth=1.5;ctx.setLineDash([4,3]);
+      for(let j=1;j<=p.motion.rings;j++){
+        ctx.beginPath();ctx.arc((p.tip[0]+.5)*zoom,(p.tip[1]+.5)*zoom,zoom*p.motion.radius*j/p.motion.rings,0,2*Math.PI);ctx.stroke();
+      }ctx.restore();
+    }
+    if(arrowDrag)return;
+    if(!straightAxis(p) && p.path && !p.arrowAuto) drawBone(p.path, p.color, i===cur); else drawArrow(p.root, p.tip, p.color, p.arrowAuto, i===cur); } });
   if($('showMasks').checked) parts.forEach((p,i)=>{ if(p.motion.type !== 'blink' || !p.lids) return;
     ctx.globalAlpha = i === cur ? 1 : 0.55; p.lids.forEach(l=>l.forEach(([x,y])=>{ ctx.fillStyle = '#000'; ctx.fillRect(x*zoom+zoom*.15, y*zoom+zoom*.15, zoom*.7, zoom*.7);
       ctx.fillStyle = '#ffe066'; ctx.fillRect(x*zoom+zoom*.25, y*zoom+zoom*.25, zoom*.5, zoom*.5); })); ctx.globalAlpha = 1; });
   if(lidDrag){ ctx.strokeStyle = '#ffe066'; ctx.lineWidth = 2; ctx.beginPath(); lidDrag.pts.forEach((q,k)=>{ const X = q[0]*zoom, Y = q[1]*zoom; k ? ctx.lineTo(X,Y) : ctx.moveTo(X,Y); }); ctx.stroke();
     lidPixels(lidDrag.pts).forEach(([x,y])=>{ ctx.fillStyle = 'rgba(255,224,102,.55)'; ctx.fillRect(x*zoom, y*zoom, zoom, zoom); }); }
-  if(arrowDrag){ if(arrowDrag.pts.length > 2) drawBone(arrowDrag.pts.map(q=>[q[0]-0.5, q[1]-0.5]), '#ffff66', true); else drawArrow(arrowDrag.a, arrowDrag.b, '#ffff66', false, true); }
+  if(arrowDrag){ const path=!straightAxis(arrowDrag.part) && smoothPath(arrowDrag.pts.map(q=>[q[0]-.5,q[1]-.5])); if(path) drawBone(path, '#ffff66', true); else drawArrow(arrowDrag.a, arrowDrag.b, '#ffff66', false, true); }
+  if(focus)drawPins(focus);
   if(windSrc){                                          // wind source marker: a circle with arrows going outwards
     const cx = (windSrc[0]+0.5)*zoom, cy = (windSrc[1]+0.5)*zoom, r = Math.max(10, zoom*2.2);
     ctx.save(); ctx.lineWidth = 2.5; ctx.strokeStyle = '#000'; ctx.fillStyle = '#fde68a';
@@ -655,7 +842,9 @@ function autoArrow(p, pick){
   const proj = mask.map(([x,y])=>(x-root[0])*vx+(y-root[1])*vy).sort((a,b)=>a-b), L = Math.max(2, proj[Math.floor(proj.length*0.92)]);
   p.root = root.map(Math.round); p.tip = [Math.round(root[0]+vx*L), Math.round(root[1]+vy*L)];
 }
-function refreshArrows(){ parts.forEach(p=>{ if(p.motion.type==='phys' && p.arrowAuto) autoArrow(p, p.motion.rigid ? 'largest' : undefined); }); }
+function straightAxis(p){ return p.motion.type==='action' && ['fan','extend','inflate','sweep','impact','ripple','ribbon'].includes(p.motion.action); }
+function usesArrow(p){ return ['phys','action'].includes(p.motion.type); }
+function refreshArrows(){ parts.forEach(p=>{ if(usesArrow(p) && p.arrowAuto) autoArrow(p, p.motion.rigid ? 'largest' : undefined); }); }
 function fW(){ return img.width + 2 * (6 + roomV()); } function fH(){ return img.height + 2 * (6 + roomV()); }   // one animation frame
 function viewW(){ return mode === 'frame' ? fW() : img.width; } function viewH(){ return mode === 'frame' ? fH() : img.height; }
 function px(e){ const r = cv.getBoundingClientRect(); return [Math.floor((e.clientX-r.left)/r.width*viewW()), Math.floor((e.clientY-r.top)/r.height*viewH())]; }
@@ -672,13 +861,17 @@ function cutStep(from, to){
 }
 function brushPts(p){ const b = +$('brush').value, o = [];
   for(let dy=-b;dy<=b;dy++) for(let dx=-b;dx<=b;dx++) if(dx*dx+dy*dy<=b*b+.5) o.push([p[0]+dx,p[1]+dy]); return o; }
-function stamp(p, kind){
-  const part = ensurePart(), key = q=>q[0]+','+q[1], set = new Set(part.mask.map(key)), fresh = [];
-  brushPts(p).forEach(q=>{ if(!inBounds(q)) return; const k = key(q);
-    if(kind==='addpx' && opaque(q)){ if(!set.has(k)){ set.add(k); fresh.push(q); } }
-    else if(kind==='subpx' && set.has(k)){ set.delete(k); fresh.push(q); } });
-  if(!fresh.length) return;
-  part.mask = [...set].map(s=>s.split(',').map(Number));
+function stamp(p, kind, path=[p]){
+  // One set per pointer event, even for a long stroke with a large brush.
+  const part=ensurePart(), W=img.width, key=q=>q[1]*W+q[0], set=new Set(part.mask.map(key)), fresh=[];
+  for(const centre of path) for(const q of brushPts(centre)){
+    if(!inBounds(q))continue;
+    const k=key(q);
+    if(kind==='addpx' && opaque(q) && !set.has(k)){set.add(k);fresh.push(q);}
+    else if(kind==='subpx' && set.delete(k))fresh.push(q);
+  }
+  if(!fresh.length)return;
+  part.mask=Array.from(set,i=>[i%W,Math.floor(i/W)]);
   fxFlash(fresh, kind==='addpx' ? FX_ADD : FX_SUB); PXI.sfx(kind==='addpx' ? 'add' : 'sub');
 }
 let alphaData = null;
@@ -734,7 +927,7 @@ cv.addEventListener('pointerdown',e=>{
   if(windSrc){ const f = pxf(e); if(Math.hypot(f[0]-(windSrc[0]+0.5), f[1]-(windSrc[1]+0.5)) <= Math.max(2.5, 14/zoom)){ windDrag = true; try{ cv.setPointerCapture(e.pointerId); }catch(_){} return; } }
   { const cp = parts[cur];                                                    // grab the fixed axis of the current part
     if(cp && !editBreath && (cp.motion.rigid || cp.motion.type==='swing')){ const pv = cp.motion.rigid ? cp.root : cp.pivot;
-      if(pv && (pv[0] || pv[1])){ const f = pxf(e); if(Math.hypot(f[0]-(pv[0]+0.5), f[1]-(pv[1]+0.5)) <= Math.max(2.2, 12/zoom)){ pivotDrag = cp; try{ cv.setPointerCapture(e.pointerId); }catch(_){} return; } } } }
+      if(pv && (pv[0] || pv[1])){ const f = pxf(e); if(Math.hypot(f[0]-(pv[0]+0.5), f[1]-(pv[1]+0.5)) <= Math.max(2.2, 12/zoom)){ pivotDrag = cp; queueGuide(); try{ cv.setPointerCapture(e.pointerId); }catch(_){} return; } } } }
   dragButton = e.button;
   if(tool==='lid' || (tool==='pivot' && !editBreath && parts[cur] && parts[cur].motion.type==='blink')){
     const part = parts[cur];
@@ -743,8 +936,8 @@ cv.addEventListener('pointerdown',e=>{
   if(tool==='pivot'){
     if(editBreath){ status('先在右侧选一个部件，再画它的箭头 / 曲线'); return; }
     const part = ensurePart();
-    if(part.motion.type==='phys'){ arrowDrag = {part, a:p, b:p, pts:[pxf(e)]}; cv.setPointerCapture(e.pointerId); draw(); return; }
-    part.pivot = p; setTool(lastWand); renderParts(); draw(); autoPreview(); return; }
+    if(usesArrow(part)){ arrowDrag = {part, a:p, b:p, pts:[pxf(e)]}; cv.setPointerCapture(e.pointerId); queueGuide(); draw(); return; }
+    part.pivot = p; renderParts(); draw(); autoPreview(); return; }
   if(tool==='bob'){ bobRowPx = p[1]; $('bobRow').value = p[1]; setTool(lastWand); draw(); autoPreview(); return; }
   if(tool==='wand' || tool==='smart'){ wandClick(p, e.button===2 || e.altKey); return; }
   const part = ensurePart(); cutSnap(part);
@@ -759,26 +952,26 @@ cv.addEventListener('pointermove',e=>{
   if(lidDrag){ const f = pxf(e), lp = lidDrag.pts[lidDrag.pts.length-1]; if(Math.hypot(f[0]-lp[0], f[1]-lp[1]) >= 0.4) lidDrag.pts.push(f); draw(); return; }
   if(pivotDrag){ const f = pxf(e), x = Math.max(0,Math.min(img.width-1,Math.round(f[0]-0.5))), y = Math.max(0,Math.min(img.height-1,Math.round(f[1]-0.5)));
     if(pivotDrag.motion.rigid){ pivotDrag.root = [x,y]; pivotDrag.arrowAuto = false; if(!pivotDrag.tip) pivotDrag.tip = [x, Math.max(0,y-10)]; } else pivotDrag.pivot = [x,y];
-    draw(); return; }
+    queueGuide(); draw(); return; }
   if(windDrag){ const f = pxf(e); windSrc = [Math.max(0,Math.min(img.width-1,Math.round(f[0]-0.5))), Math.max(0,Math.min(img.height-1,Math.round(f[1]-0.5)))]; draw(); return; }
   if(arrowDrag){ const q = px(e); arrowDrag.b = [Math.max(0,Math.min(img.width-1,q[0])), Math.max(0,Math.min(img.height-1,q[1]))];
     const f = pxf(e), lp = arrowDrag.pts[arrowDrag.pts.length-1]; if(Math.hypot(f[0]-lp[0], f[1]-lp[1]) >= 0.7) arrowDrag.pts.push([Math.max(0,Math.min(img.width,f[0])), Math.max(0,Math.min(img.height,f[1]))]);
-    draw(); return; }
+    queueGuide(); draw(); return; }
   if(!drawing) return; const p = px(e); if(!inBounds(p)) return;
-  lineBetween(last,p).forEach(q=>stamp(q, curTool)); last = p; draw();
+  stamp(p,curTool,lineBetween(last,p)); last = p; draw();
 });
 cv.addEventListener('pointerup',e=>{
   if(mode==='frame'){ fUp(e); return; }
   if(mode==='layer'){ lUp(e); return; }
   if(lidDrag){ finishLid(); return; }
-  if(pivotDrag){ pivotDrag = null; renderParts(); autoPreview(); status('固定轴已移动'); return; }
+  if(pivotDrag){ $('boneShow').checked=true; pivotDrag = null; renderParts(); autoPreview(); status('固定轴已移动'); return; }
   if(windDrag){ windDrag = false; autoPreview(); return; }
-  if(arrowDrag){ const {part, a, b, pts} = arrowDrag; arrowDrag = null;
-    const bone = smoothPath(pts.map(q=>[q[0]-0.5, q[1]-0.5]));
+  if(arrowDrag){ const {part, a, b, pts} = arrowDrag; arrowDrag = null; $('boneShow').checked=true;
+    const bone = !straightAxis(part) && smoothPath(pts.map(q=>[q[0]-0.5, q[1]-0.5]));
     if(bone){ part.path = bone; part.root = bone[0].map(Math.round); part.tip = bone[bone.length-1].map(Math.round); part.arrowAuto = false;
-      status(`“${part.name}”：骨骼曲线已设（${bone.length} 个关节）：动作会沿着它从根部传到末端`); setTool(lastWand); }
-    else if(Math.hypot(b[0]-a[0], b[1]-a[1]) >= 2){ part.path = null; part.root = a; part.tip = b; part.arrowAuto = false; status(`“${part.name}”：箭头已设（想要弯曲的骨骼：拖的时候画一条弯线）`); setTool(lastWand); }
-    else if(part.motion.rigid){ part.root = a; part.arrowAuto = false; if(!part.tip) part.tip = [a[0], Math.max(0,a[1]-10)]; status(`“${part.name}”：固定轴已设在 (${a[0]}, ${a[1]})（想改方向：属性里点“反转”）`); setTool(lastWand); }
+      status(`“${part.name}”：骨骼曲线已设（${bone.length} 个关节）：动作会沿着它从根部传到末端`); }
+    else if(Math.hypot(b[0]-a[0], b[1]-a[1]) >= 2){ part.path = null; part.root = a; part.tip = b; part.arrowAuto = false; status(straightAxis(part) ? '已设置动作方向' : `“${part.name}”：箭头已设（想要弯曲的骨骼：拖的时候画一条弯线）`); }
+    else if(part.motion.rigid){ part.root = a; part.arrowAuto = false; if(!part.tip) part.tip = [a[0], Math.max(0,a[1]-10)]; status(`“${part.name}”：固定轴已设在 (${a[0]}, ${a[1]})（想改方向：属性里点“反转”）`); }
     else status('按住鼠标，从“挂着的地方”拖到“末端”再松开；弯的东西就拖一条弯线');
     renderParts(); draw(); autoPreview(); return; }
   if(!drawing) return; drawing = false; renderParts(); draw(); autoPreview();
@@ -1034,7 +1227,7 @@ function layerInfo(){
   $('l_body').classList.toggle('on', mode==='layer' && targetIsBody());
 }
 function setMode(m){
-  mode = m; $('m_layer').innerHTML = PXI.icon(m==='layer' ? 'undo' : 'fill', 'x2'); $('m_layer').classList.toggle('on', m==='layer');
+  mode = m; queueGuide(); $('m_layer').innerHTML = PXI.icon(m==='layer' ? 'undo' : 'fill', 'x2'); $('m_layer').classList.toggle('on', m==='layer');
   $('m_layer').title = m==='layer' ? '返回做动画' : '修补：部件抠走后露出的空洞、悬空的地方，在这里补画、移动、拉伸、变形';
   $('cutTools').hidden = m!=='cut'; $('cutOpts').hidden = m!=='cut'; $('layerTools').hidden = m!=='layer'; $('layerOpts').hidden = m!=='layer'; $('palPanel').hidden = m!=='layer' && m!=='frame';
   $('frameTools').hidden = m!=='frame'; $('frameOpts').hidden = m!=='frame';
@@ -1131,12 +1324,13 @@ function splitChain(i,n){
   parts.splice(i,1,...out); cur = i; renderParts(); draw(); status('已把“'+p.name+'”切成 '+out.length+' 段链，后面的段会延迟摆动');
 }
 /* One tile per algorithm. What a part is (hair, skirt, tail ...) is only a set of numbers of the same spring: sliders. */
-const ALGO_ORDER = ['follow','rigid','pulse','squeeze','press','dent','float','twinkle','none'], EYE_ORDER = ['blink','none'], HEAD_ORDER = ['head','none'];
-const ALGO_PRESET = {follow:'hair_long', rigid:'wave', pulse:'ear_twitch', squeeze:'squeeze', press:'press', dent:'dent', float:'float', twinkle:'twinkle', blink:'blink', head:'head', none:'none'};
+const ALGO_ORDER = ['follow','rigid','pulse','squeeze','press','dent','ribbon','ripple','fan','extend','inflate','sweep','float','twinkle','none'], EYE_ORDER = ['blink','none'], HEAD_ORDER = ['head','none'];
+const ALGO_PRESET = {follow:'hair_long', rigid:'wave', pulse:'ear_twitch', squeeze:'squeeze', press:'press', dent:'dent', ribbon:'strip_wave',ripple:'ripple',fan:'fan',extend:'extend',inflate:'inflate',sweep:'sweep', float:'float', twinkle:'twinkle', blink:'blink', head:'head', none:'none'};
 const isEye = p => p.motion.type === 'blink' || /眼|eye/i.test(p.name);
 const isHead = p => p.motion.type === 'head' || /头部|脑袋|head/i.test(p.name);
 const hasHead = () => parts.some(q=>q.motion.type==='head' && q.mask.length);
 function algoOf(p){ const m = p.motion;
+  if(m.type==='action') return m.action;
   if(m.type==='squeeze') return m.axis==='z' ? 'dent' : m.axis==='y' ? 'press' : 'squeeze';
   if(m.type==='blink') return 'blink'; if(m.type==='head') return 'head'; if(m.type==='twinkle') return 'twinkle'; if(m.type==='none') return 'none'; if(m.type==='wave') return 'float';
   if(m.type==='swing') return m.shape==='pulse' ? 'pulse' : 'rigid'; return m.rigid ? 'rigid' : 'follow'; }
@@ -1146,7 +1340,7 @@ let tileTimer = 0, tileSeq = 0, tileId = 0, motionSig = '';
 function pxHash(p){ let h = 0; if(hasPx(p)) for(let i=0;i<p.px.length;i++) h = (h*31 + p.px[i] + 2) | 0; return h; }
 function tileSig(p){
   const h = pxHash(p);
-  const m = p.mask; return [p.name, JSON.stringify(p.motion), JSON.stringify(p.lids||''), p.root, p.tip, m.length, breathPart.mask.length, p.path ? p.path.length : 0, p.breath, p.head, m.length ? m[0].join() + m[m.length-1].join() : '', h, p.layer, styleKey, $('wind').value, $('gust').value, JSON.stringify(windSrc), $('sway').value, $('bobOn').checked, $('bobRow').value, $('bobAmp').value, $('fps').value].join('|');
+  const m = p.mask; return [p.name, p.pixelStep, p.lineGuard, JSON.stringify(p.curveGuard), $('frames').value, JSON.stringify(p.motion), JSON.stringify(p.lids||''), p.root, p.tip, p.segs, m.length, breathPart.mask.length, JSON.stringify(p.path), p.breath, p.head, JSON.stringify(m), h, p.layer, styleKey, $('wind').value, $('gust').value, JSON.stringify(windSrc), $('sway').value, $('bobOn').checked, $('bobRow').value, $('bobAmp').value, $('fps').value].join('|');
 }
 function tilesDirty(){ clearTimeout(tileTimer); tileTimer = setTimeout(()=>{ requestTiles(); requestStyleTiles(); }, 450); }
 /* ---- whole-character styles ---- */
@@ -1191,12 +1385,13 @@ function variantFor(p, algo){
   const same = algoOf(p) === algo, pr = PRESETS[ALGO_PRESET[algo]], {label, keywords, hint, segments, layer, tile, eye, ...mo} = pr;
   const v = {key:algo, layer: same ? p.layer : layer, pivot:p.pivot.slice(), root:p.root, tip:p.tip, motion: same ? JSON.parse(JSON.stringify(p.motion)) : {...mo}};
   if(pr.type==='squeeze'){ v.motion = pressureVariant(p, pr); v.layer = p.layer; }
-  if(v.motion.type==='phys' || v.motion.type==='swing'){
+  if(usesArrow(v) || v.motion.type==='swing'){
     const t = {mask:p.mask, px:p.px, _pxMask:p._pxMask, root:null, tip:null}; autoArrow(t, (v.motion.rigid || v.motion.type==='swing') ? 'largest' : undefined);      // the guess the real part would get
-    if(!(same && !p.arrowAuto && p.root && p.tip)){ v.root = t.root; v.tip = t.tip; }
+    if(!((same || v.motion.type==='action') && !p.arrowAuto && p.root && p.tip)){ v.root = t.root; v.tip = t.tip; }
     if(v.motion.type==='swing') v.pivot = (p.pivot[0]||p.pivot[1]) ? p.pivot.slice() : (t.root ? t.root.slice() : [0,0]);
   }
-  if(same && v.motion.type==='phys' && !p.arrowAuto && p.path) v.path = p.path;                                  // the user's bone
+  if((same || v.motion.type==='action') && usesArrow(v) && !p.arrowAuto && p.path) v.path = p.path;                                  // the user's bone
+  if(pr.type==='action') v.layer = p.layer;
   if(!same) tuneMotion(v.motion, pixelsOf(p).length, (v.pivot[0] || v.pivot[1]) ? v.pivot[0] : null);
   return v;
 }
@@ -1213,17 +1408,19 @@ async function requestTiles(){
   }catch(err){ status('预览图块出错：'+err.message); }
 }
 function selectPart(i){
+  $('rawView').checked=false;
   if(cur !== i || bodySel) lFloat = null; cur = i; bodySel = false; editBreath = false;
   document.querySelectorAll('#parts .part').forEach(el=>{ const on = el.dataset.i === String(i); el.classList.toggle('sel', on); const c = el.querySelector('.chip'); if(c) c.classList.toggle('acc', on); });
-  layerInfo(); renderMotion(); draw(); tilesDirty();
+  layerInfo(); renderMotion(); queueGuide();draw(); tilesDirty();
 }
 function chooseAlgo(p, algo){
   if(algoOf(p) === algo) return;
   const preset = ALGO_PRESET[algo], press = pressureVariant(p, PRESETS[preset]);
   if(press){ p.preset = preset; p.motion = press; }
+  else if(PRESETS[preset].type==='action'){ const layer=p.layer; applyPreset(p,preset); p.layer=layer; }
   else applyPreset(p, preset);
   advSig = ctlSig = ''; renderParts(); draw(); autoPreview();
-  if(press) $('ctl').scrollIntoView({block:'nearest'});
+  if(press || p.motion.type==='action') $('ctl').scrollIntoView({block:'nearest'});
 }
 /* A small picture of a part's own pixels (integer scale, fits 28x28), cached until the part changes. */
 const thumbCache = new WeakMap();
@@ -1284,6 +1481,26 @@ function renderParts(){
 }
 /* The numbers behind the algorithms. Each field: slider label, end labels, range, how to read / write it in part.motion. */
 const FIELDS = {
+  radius:{label:'扩散半径',min:4,max:160,step:1,get:m=>m.radius??32,set:(m,v)=>{m.radius=v;}},
+  rings:{label:'扩散圈数',min:3,max:10,step:1,get:m=>m.rings??5,set:(m,v)=>{m.rings=v;}},
+  punch:{label:'凹陷格数',min:1,max:24,step:1,get:m=>m.force??5,set:(m,v)=>{m.force=v;},tip:'深度受每圈宽度限制，增大半径可加深凹陷'},
+  stop:{label:'击停帧数',min:1,max:5,step:1,get:m=>m.stop??2,set:(m,v)=>{m.stop=v;}},
+  force:{label:'冲击格数',min:0,max:48,step:1,get:m=>m.force??9,set:(m,v)=>{m.force=v;}},
+  dwell:{label:'压住帧数',min:0,max:5,step:1,get:m=>m.dwell??1,set:(m,v)=>{m.dwell=v;}},
+  gap:{label:'峰值间隔',min:1,max:8,step:1,get:m=>m.gap??3,set:(m,v)=>{m.gap=v;}},
+  echoes:{label:'回弹峰数',min:1,max:6,step:1,get:m=>m.echoes??4,set:(m,v)=>{m.echoes=v;}},
+  retention:{label:'余震保留',min:10,max:85,step:5,unit:'%',get:m=>m.retention??60,set:(m,v)=>{m.retention=v;}},
+  travel:{label:'横向摆幅',min:-32,max:32,step:1,unit:'px',get:m=>m.travel??5,set:(m,v)=>{m.travel=v;}},
+  waves:{label:'波浪数量',min:.25,max:3,step:.25,get:m=>m.waves??1,set:(m,v)=>{m.waves=v;}},
+  thickness:{label:'截面厚度',lo:'薄片',hi:'圆束',min:0,max:100,step:1,unit:'%',get:m=>m.thickness??38,set:(m,v)=>{m.thickness=v;}},
+  twist:{label:'扭转上限',min:0,max:85,step:1,unit:'°',get:m=>m.twist??42,set:(m,v)=>{m.twist=v;}},
+  spreadHit:{label:'侧向鼓起',min:0,max:150,step:5,unit:'%',get:m=>m.spreadHit??70,set:(m,v)=>{m.spreadHit=v;}},
+  turn:{label:'弯曲角度',min:-100,max:100,step:1,unit:'°',get:m=>m.turn ?? 24,set:(m,v)=>{m.turn=v;}},
+  focus:{label:'关节硬度',min:0,max:100,step:5,unit:'%',get:m=>m.focus ?? 50,set:(m,v)=>{m.focus=v;}},
+  joint:{label:'关节位置',min:.05,max:.95,step:.01,get:m=>m.joint ?? .5,set:(m,v)=>{m.joint=v;},format:v=>Math.round(100*v)+'%'},
+  distance:{label:'变化格数',min:-16,max:16,step:1,unit:' px',get:m=>m.distance ?? 4,set:(m,v)=>{m.distance=v;}},
+  width:{label:'光带半宽',min:1,max:16,step:1,unit:' px',get:m=>m.width ?? 3,set:(m,v)=>{m.width=v;}},
+  pause:{label:'姿势停留',min:0,max:45,step:5,unit:'%',get:m=>m.pause ?? 20,set:(m,v)=>{m.pause=v;}},
   amount:{label:'挤压力度', min:0, max:6, step:1, unit:' px', get:m=>m.amount ?? 3, set:(m,v)=>{ m.amount = v; }, tip:'横向为每侧内收量，向下为顶部下压量，正面为向四周扩张量。小部件会限制压缩。'},
   bulge: {label:'鼓起幅度', min:-1, max:6, step:1, get:m=>m.bulge ?? -1, set:(m,v)=>{ m.bulge = v; }, format:v=>v < 0 ? PB.t('自动') : v + ' px', tip:'最左端按像素面积自动补偿。往右拖，指定每侧鼓起的像素数。'},
   hold:  {label:'压住停顿', min:0, max:60, step:5, unit:'%', get:m=>m.hold ?? 25, set:(m,v)=>{ m.hold = v; }, tip:'压到最紧后停留多久，按整个循环的比例计算。帧数少时相邻档可能相同。'},
@@ -1304,7 +1521,13 @@ const FIELDS = {
   hnod:  {label:'点头', lo:'无', hi:'大', min:0, max:2, step:1, unit:'px', get:m=>m.nod ?? 0, set:(m,v)=>{ m.nod = v; }, tip:'呼气时头比身体多往下沉几个像素，像轻轻点头'},
   hsway: {label:'左右晃', lo:'无', hi:'大', min:0, max:2, step:1, unit:'px', get:m=>m.sway ?? 0, set:(m,v)=>{ m.sway = v; }, tip:'一个循环里头往左、往右各挪一下'},
 };
-const CTL = {follow:['soft','amp','damp','spread','depth'], rigid:['soft','amp','maxdeg'], swing:['swamp','phase'], float:['flamp','fllift','phase'], twinkle:['rate','phase'], blink:[], head:['hlag','hnod','hsway','phase'], none:[],
+const CTL = {
+  ribbon:['travel','waves','twist','thickness','phase'],
+  ripple:['radius','rings','punch','stop','retention','spreadHit','phase'],
+  impact:['force','dwell','gap','echoes','retention','spreadHit','phase'],
+  hinge:['turn','joint','focus','pause','phase'], curl:['turn','focus','pause','phase'], flick:['turn','focus','phase'],
+  fan:['distance','pause','phase'], extend:['distance','pause','phase'], inflate:['distance','pause','phase'], sweep:['width','phase'],
+  follow:['soft','amp','damp','spread','depth'], rigid:['soft','amp','maxdeg'], swing:['swamp','phase'], float:['flamp','fllift','phase'], twinkle:['rate','phase'], blink:[], head:['hlag','hnod','hsway','phase'], none:[],
   squeeze:['amount','bulge','hold','phase'], press:['amount','bulge','hold','phase'], dent:['amount','hold','phase']};
 const fmtv = v => +(+v).toFixed(2);
 const fieldValue = (f, v) => f.format ? f.format(v) : fmtv(v) + (f.unit || '');
@@ -1315,6 +1538,7 @@ function buildCtl(p, algo){
   if(sig === ctlSig) return;                                          // never rebuild a slider the user may be dragging
   ctlSig = sig;
   let h = '';
+  if(['hinge','curl','flick'].includes(algo)) h += `<div class="crow"><span class="cl">骨骼段数</span><input type="range" min="2" max="12" step="1" data-segments value="${p.segs || 3}"><span class="cv mut">${p.segs || 3}</span></div>`;
   if(m.type==='squeeze') h += `<div class="crow" title="光影只用部件已有的颜色。单色部件建议选「仅形变」。"><span class="cl">光影</span><select data-c="lighting" aria-label="光影"><option value="shade">形变和光影</option><option value="off">仅形变</option><option value="only">仅光影 · 锁定轮廓</option></select></div>`;
   (CTL[key] || []).forEach(k=>{ const f = FIELDS[k], v = f.get(m);
     if(k==='bulge' && m.lighting==='only') return;
@@ -1322,11 +1546,17 @@ function buildCtl(p, algo){
   if(key==='rigid' || key==='swing') h += `<div class="crow" title="手臂转的方向不对，点一下反过来"><span class="cl">转动方向</span><button data-act="dir" class="sm">⇄ 反转</button><small class="dirv" style="width:auto">当前：${dirText(m)}</small></div>`;
   if(key==='swing') h += `<div class="crow"><span class="cl">节奏</span><select data-c="freq"><option value="1">一个循环 1 次</option><option value="2">一个循环 2 次</option></select><label><input type="checkbox" data-c="pulse"> 偶尔一抖</label></div>`;
   if(key==='float') h += `<div class="crow"><span class="cl">速度</span><select data-c="freq"><option value="1">1×</option><option value="2">2×</option></select></div>`;
+  if(key==='ribbon') h += '<div class="row"><label><input type="checkbox" data-c="crisp"> 强化停帧</label></div><div class="crow"><span class="cl">曲面光影</span><select data-c="lighting"><option value="shade">形变和光影</option><option value="off">仅形变</option></select></div>';
   if(key==='blink') h += `<div class="crow"><span class="cl">样式</span><select data-c="style"><option value="normal">普通眨眼</option><option value="slow">慢眨</option><option value="double">连眨两下</option><option value="sleepy">困倦（半睁）</option></select></div>`
+    + `<div class="row"><label><input type="checkbox" data-c="irisLight"> 半闭眼时柔和提亮虹膜</label></div>`
     + `<div class="crow" title="眼珠往旁边挪一个像素，空出来的地方补成眼白。眼睛里要有眼白（浅色像素）才看得出来"><span class="cl">眼神</span><select data-c="look"><option value="none">一直看前面</option><option value="both">左右瞟一眼</option><option value="left">往左看一会</option><option value="right">往右看一会</option></select></div>`
     + `<div class="crow" title="自动算出来的闭眼不顺眼时（斜着的眼睛、特殊画风），自己顺着每只眼睛画一条弧线：闭眼时眼皮就落在这条线上，半闭时落在一半的位置"><span class="cl">闭眼线</span><button data-act="lid" class="sm">${PXI.icon('pencil')}手画</button><button data-act="lidclear" class="sm"${(p.lids && p.lids.length) ? '' : ' disabled'}>清除</button><small style="width:auto">${(p.lids && p.lids.length) ? '已画 ' + p.lids.length + ' 条' : '自动'}</small></div>`;
   ctl.innerHTML = h;
+  const segments = ctl.querySelector('[data-segments]');
+  if(segments) segments.oninput = ()=>{p.segs=+segments.value;segments.nextElementSibling.textContent=p.segs;p._pxs=null;draw();autoPreview();};
   ctl.querySelectorAll('[data-c=lighting]').forEach(e=>e.value = m.lighting || 'shade');
+  ctl.querySelectorAll('[data-c=crisp]').forEach(e=>e.checked=!!m.crisp);
+  ctl.querySelectorAll('[data-c=irisLight]').forEach(e=>e.checked=!!m.irisLight);
   ctl.querySelectorAll('[data-c=look]').forEach(e=>e.value = m.look || 'none');
   ctl.querySelectorAll('[data-c=freq]').forEach(e=>e.value = String(m.freq || 1));
   ctl.querySelectorAll('[data-c=pulse]').forEach(e=>e.checked = m.shape === 'pulse');
@@ -1337,6 +1567,7 @@ $('ctl').addEventListener('input', e=>{ const el = e.target; if(!el.dataset.f ||
 $('ctl').addEventListener('change', e=>{ const el = e.target, c = el.dataset.c; if(!c || cur < 0) return; const m = parts[cur].motion;
   if(c==='freq') m.freq = +el.value; else if(c==='pulse') m.shape = el.checked ? 'pulse' : 'sin';
   else if(c==='style'){ if(el.value === 'normal') delete m.style; else m.style = el.value; }
+  else if(c==='irisLight'||c==='crisp')m[c]=el.checked;
   else if(c==='look'){ if(el.value === 'none') delete m.look; else m.look = el.value; }
   else if(c==='lighting'){ m.lighting = el.value; buildCtl(parts[cur], algoOf(parts[cur])); }
   draw(); autoPreview(); });
@@ -1345,7 +1576,7 @@ $('ctl').addEventListener('click', e=>{ const b = e.target.closest('[data-act=di
   b.parentElement.querySelector('.dirv').textContent = '当前：' + dirText(m); draw(); autoPreview(); });
 
 function buildAdv(p, algo){
-  const m = p.motion, ph = m.type==='phys', rg = !!m.rigid, sw = m.type==='swing';
+  const m = p.motion, ph = usesArrow(p), rg = !!m.rigid, sw = m.type==='swing';
   const hh = hasHead() && !['head','blink','twinkle'].includes(m.type);
   const sig = [cur, algo, p.arrowAuto, p.path ? p.path.length : 0, p.layer, p.breath, p.parent, hh, p.head].join('|');
   if(sig === advSig) return; advSig = sig;
@@ -1359,8 +1590,8 @@ function buildAdv(p, algo){
   adv.innerHTML = `<div class="row">叠放 <select data-k="layer"><option value="front">在身体前面</option><option value="back">在身体后面</option></select>
       <button data-k="up" title="往下层挪（列表越靠下，越盖在上面）">▲</button><button data-k="down" title="往上层挪（列表越靠下，越盖在上面）">▼</button></div>
     <div class="row" ${ph?'':'hidden'}><small>${rg ? '固定轴 = 箭头起点，图上的圆圈标记，可以直接拖动。' : '箭头：从“挂着的地方”指向“末端”。'}${p.arrowAuto?'现在是自动猜的（虚线）':'现在是手动设的'}</small>
-      <button data-k="redraw">在图上${rg ? '重设固定轴' : '重画箭头 / 曲线'}</button><button data-k="autoarrow" ${p.arrowAuto?'hidden':''}>改回自动</button></div>
-    <div class="row" ${ph && !rg ?'':'hidden'}><small>${p.path && !p.arrowAuto ? '骨骼曲线：' + p.path.length + ' 个关节，动作沿曲线传' : '拖的时候画一条弯线 = 骨骼曲线（尾巴、长辫子）'}</small></div>
+      <button data-k="redraw">在图上${rg ? '重设固定轴' : straightAxis(p) ? '重画箭头' : '重画箭头 / 曲线'}</button><button data-k="autoarrow" ${p.arrowAuto?'hidden':''}>改回自动</button></div>
+    <div class="row" ${ph && !rg && !straightAxis(p) ?'':'hidden'}><small>${p.path && !p.arrowAuto ? '骨骼曲线：' + p.path.length + ' 个关节，动作沿曲线传' : '拖的时候画一条弯线 = 骨骼曲线（尾巴、长辫子）'}</small></div>
     <div class="row">跟随呼吸 <select data-k="breath"><option value="">自动（根部在呼吸主体上就跟）</option><option value="yes">跟随</option><option value="no">不跟随</option></select></div>
     <div class="row" ${hh?'':'hidden'}>跟随头部 <select data-k="head"><option value="">自动（根部在头上就跟）</option><option value="yes">跟随</option><option value="no">不跟随</option></select></div>
     <div class="row" ${sw?'':'hidden'}><small>转轴 (${p.pivot[0]},${p.pivot[1]})：图上的圆圈，可以拖动</small><button data-k="redraw">在图上点转轴</button>
@@ -1382,7 +1613,73 @@ function buildAdv(p, algo){
     else p.breath = el.value === '' ? undefined : el.value === 'yes';
     draw(); autoPreview(); }));
 }
+const fillDraft=new WeakMap();
+$('fillChoice').replaceChildren(...Array.from($('uMethod').options,o=>o.cloneNode(true)));
+$('fillChoice').onchange=()=>{if(parts[cur])fillDraft.set(parts[cur],$('fillChoice').value);};
+function nativeBeat(p){return p?.motion.type==='action' && p.motion.action!=='impact';}
+$('pixelStep').onchange=()=>{
+  const p=parts[cur]; if(!p)return;
+  if(nativeBeat(p))p.motion.every=+$('pixelStep').value;
+  else p.pixelStep=+$('pixelStep').value;
+  autoPreview();
+};
+const curveDraft = new WeakMap();
+$('inkMode').onchange=()=>{
+  const p=parts[cur]; if(!p)return;
+  const mode=$('inkMode').value;
+  if(p.curveGuard)curveDraft.set(p,p.curveGuard);
+  p.lineGuard=mode!=='off';
+  if(mode==='curve')p.curveGuard=curveDraft.get(p) || {gap:3,smooth:.8,tone:true};
+  if(mode==='basic')delete p.curveGuard;
+  shadeUi(p);autoPreview();
+};
+for (const id of ['curveGap','curveSmooth','curveTone']) {
+  $(id).oninput=()=>{
+    const p=parts[cur];
+    if(!p || $('inkMode').value!=='curve') return;
+    p.curveGuard={gap:+$('curveGap').value, smooth:+$('curveSmooth').value, tone:$('curveTone').checked};
+    shadeUi(p);
+    autoPreview();
+  };
+}
+function shadeUi(p){
+  $('effects').hidden=!p;
+  const layer=!!p && isLayer(p);
+  $('pixelOptions').hidden=!layer;
+  $('bodyHint').hidden=layer;
+  $('pixelStep').value=nativeBeat(p) ? (p.motion.every??(p.motion.action==='ripple'?2:1)) : (p?.pixelStep??1);
+  $('openFill').disabled=!layer || !p.mask.length;
+  $('fillChoice').disabled=$('openFill').disabled;
+  $('fillChoice').value=fillDraft.get(p) || p?.repairGuide?.mode || (p?.repairGuide?.texture?'texture':'tone');
+  $('inkRow').hidden=!layer;
+  const curve=p?.curveGuard;
+  $('inkMode').value=!p?.lineGuard?'off':curve?'curve':'basic';
+  $('curveCtl').hidden=!layer || $('inkMode').value!=='curve';
+  $('curveGap').value=curve?.gap??3;
+  $('gapVal').textContent=$('curveGap').value+' px';
+  $('curveSmooth').value=curve?.smooth??0.8;
+  $('smoothVal').textContent=$('curveSmooth').value;
+  $('curveTone').checked=curve?.tone??true;
+  const s=p?.shadow||{};
+  $('shadeOn').checked=!!s.enabled;
+  $('shadeCtl').hidden=!s.enabled;
+  if(!s.enabled && $('rawView').checked){$('rawView').checked=false;pvDraw();}
+  $('shadeMode').value=s.mode||'rim';$('shadeDir').hidden=s.mode==='solid';
+  $('shadeAlpha').value=s.opacity??35;$('shadeVal').textContent=$('shadeAlpha').value+'%';
+  $('shadeColor').value=s.color||'#372b53';$('shadeX').value=s.dx??2;$('shadeY').value=s.dy??2;
+}
+for(const id of ['shadeOn','shadeAlpha','shadeMode','shadeColor','shadeX','shadeY']){
+  $(id).addEventListener(id==='shadeX'||id==='shadeY'?'change':'input',()=>{
+    const p=parts[cur];if(!p)return;
+    const offset=k=>Math.max(-32,Math.min(32,Math.round(+$(k).value)));
+    p.shadow={enabled:$('shadeOn').checked,mode:$('shadeMode').value,color:$('shadeColor').value,
+      opacity:+$('shadeAlpha').value,dx:offset('shadeX'),dy:offset('shadeY')};
+    $('rawView').checked=false;shadeUi(p);autoPreview();
+  });
+}
+$('rawView').onchange=()=>pvDraw();
 function renderMotion(){
+  shadeUi(editBreath || (mode==='layer' && bodySel)?null:parts[cur]);
   const tiles = $('tiles');
   if(editBreath){
     motionSig = 'breath'; ctlSig = advSig = ''; $('curName').textContent = '呼吸主体'; $('ctl').innerHTML = ''; $('adv').innerHTML = '';
@@ -1424,7 +1721,7 @@ function spec(){
     wind_src: windSrc ? windSrc : undefined,
     bob:{on:$('bobOn').checked, below_row:+$('bobRow').value, amp:+$('bobAmp').value, phase:-0.4, mask: breathPart.mask.length ? breathPart.mask : undefined},
     body_ov: bodyOv ? encPx(bodyOv, -2) : undefined,
-    parts: parts.filter(p=>p.mask.length || hasPx(p)).map(p=>({name:p.name, mask:p.mask, pivot:p.pivot, layer:p.layer, motion:p.motion, parent:p.parent||null, preset:p.preset||'',
+    parts: parts.filter(p=>p.mask.length || hasPx(p)).map(p=>({name:p.name, mask:p.mask, pivot:p.pivot, layer:p.layer, motion:p.motion, pixelStep:p.pixelStep||undefined, lineGuard:p.lineGuard||undefined, curveGuard:p.curveGuard||undefined, shadow:p.shadow||undefined, repairGuide:p.repairGuide||undefined,  parent:p.parent||null, preset:p.preset||'',
       root:p.root, tip:p.tip, path:(p.path && !p.arrowAuto) ? p.path : undefined, breath:p.breath, head:p.head, arrowAuto:!!p.arrowAuto, px: hasPx(p) ? encPx(p.px, -1) : undefined,
       lids: (p.motion.type === 'blink' && p.lids && p.lids.length) ? p.lids : undefined,
       keys: p.keys && p.keys.length ? p.keys : undefined, follow: p.follow != null && p.follow !== 1 ? p.follow : undefined, segs: p.segs && p.segs !== 3 ? p.segs : undefined})),
@@ -1435,9 +1732,11 @@ function spec(){
 
 /* ---------- buttons ---------- */
 const TOOLS = {t_wand:'wand', t_smart:'smart', t_addpx:'addpx', t_subpx:'subpx', t_pivot:'pivot', t_bob:'bob'};
-/* which wand the tools fall back to after an arrow, a breath line or a new part: the last one picked (remembered) */
+/* which wand the tools fall back to after a breath line or a new part: the last one picked (remembered) */
 let lastWand = 'wand'; try{ if(localStorage.getItem('pm_wand') === 'smart') lastWand = 'smart'; }catch(e){}
-function setTool(t){ tool = t; if((t === 'wand' || t === 'smart') && t !== lastWand){ lastWand = t; try{ localStorage.setItem('pm_wand', t); }catch(e){} } Object.entries(TOOLS).forEach(([id,v])=>$(id).classList.toggle('on',v===t || (t==='lid' && v==='pivot')));
+function setTool(t){ tool = t;
+  if(t==='pivot' && parts[cur] && isLayer(parts[cur]))$('boneShow').checked=true;
+  queueGuide(); draw(); if((t === 'wand' || t === 'smart') && t !== lastWand){ lastWand = t; try{ localStorage.setItem('pm_wand', t); }catch(e){} } Object.entries(TOOLS).forEach(([id,v])=>$(id).classList.toggle('on',v===t || (t==='lid' && v==='pivot')));
   $('tolLab').style.display = t === 'smart' ? 'none' : ''; $('smartLab').style.display = t === 'smart' ? '' : 'none'; modeHint(); try{ fxSoon(true); }catch(_){} }
 Object.entries(TOOLS).forEach(([id,v])=>$(id).addEventListener('click',()=>{ setTool(v); PXI.sfx('tool'); }));
 $('t_bob').addEventListener('click',()=>{ setMode('cut'); setTool('bob'); });
@@ -1561,6 +1860,8 @@ function pvDraw(){
   const bg = PV_BGS[PV.bg]; pvc.fillStyle = bg.color || pvPattern(); pvc.fillRect(0, 0, W, H);
   if(PV.orig && img.width){
     pvc.drawImage(img, PV.margin * s, PV.margin * s, img.width * s, img.height * s);
+  }else if(PV.before && $('rawView').checked){
+    pvFrame(PV.before, PV.i, s);
   }else{
     if(PV.onion && PV.n > 1){
       pvc.globalAlpha = .4; pvFrame(PV.red, (PV.i - 1 + PV.n) % PV.n, s); pvFrame(PV.blue, (PV.i + 1) % PV.n, s); pvc.globalAlpha = 1;
@@ -1575,21 +1876,26 @@ function pvDraw(){
   if((mode === 'frame' || mode === 'pose') && PV.i !== fpIndex) fpLoad();
   tlRender(); pInfo();
 }
-function pvLoad(j){
-  const im = new Image();
-  im.onload = ()=>{
+async function pvLoad(j){
+  const load = url=>new Promise((resolve,reject)=>{
+    const pic = new Image();
+    pic.onload = ()=>resolve(pic); pic.onerror = ()=>reject(new Error('PNG'));
+    pic.src = url;
+  });
+  const [im, before] = await Promise.all([load(j.sheet), j.before ? load(j.before) : null]);
+  PV.before = before;
+  {
     const n = Math.max(1, j.report.frames);
     PV.sheet = im; PV.n = n; PV.w = im.width / n; PV.h = im.height; PV.fps = j.fps || 10; PV.margin = j.margin || 0;
     PV.durs = j.report.durations || null; PV.kinds = j.report.kinds || null;
     if(PV.wantI != null){ PV.i = Math.max(0, Math.min(n - 1, PV.wantI)); PV.wantI = null; }
     PV.i %= n; PV.red = pvTint(im, '255,70,70'); PV.blue = pvTint(im, '70,150,255');
-    { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d', {willReadFrequently: true}); x.drawImage(im, 0, 0); PV.px = x.getImageData(0, 0, im.width, im.height).data; }
+    { const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d', {willReadFrequently: true}); x.drawImage(before || im, 0, 0); PV.px = x.getImageData(0, 0, im.width, im.height).data; }
     if(PV.wantClosed){ PV.wantClosed = false; const bp = (styleKey && STYLES[styleKey] && STYLES[styleKey].blink) || n; PV.i = Math.max(0, Math.min(n - 1, bp - 2)); PV.playing = false; }
-    PV.pivots = j.report.pivots || null; PV.bones = j.report.bones || null; PV.sub = j.report.sub || 3; pPending = null;
-    tlThumbs = null; pvDraw(); if((mode === 'frame' || mode === 'pose') && !fpad.drag) fpLoad(true); };
-  im.src = j.sheet;
+    PV.autoBends = j.report.autoBends; PV.pivots = j.report.pivots || null; PV.bones = j.report.bones || null; PV.sub = j.report.sub || 3; pPending = null;
+    tlThumbs = null; pvDraw(); if((mode === 'frame' || mode === 'pose') && !fpad.drag) fpLoad(true); }
 }
-function pvClear(){ PV.sheet = PV.red = PV.blue = null; PV.n = 0; PV.i = 0; pvDraw(); }
+function pvClear(){ PV.before = null; PV.sheet = PV.red = PV.blue = null; PV.n = 0; PV.i = 0; pvDraw(); }
 function pvTick(t){
   requestAnimationFrame(pvTick);
   const dt = t - PV.last; PV.last = t;
@@ -1614,6 +1920,59 @@ $('pvFrames').addEventListener('click', e=>{ const k = [...$('pvFrames').childre
 $('pvSpeed').addEventListener('click', e=>{ const b = e.target.closest('[data-v]'); if(!b) return; PV.speed = +b.dataset.v; PV.acc = 0; pvDraw(); });
 $('pvFold').onclick = ()=>{ const f = $('liveCard').classList.toggle('folded'); $('stage').classList.toggle('dockOpen', !f); try{ localStorage.setItem('pm_pv_fold', f ? '1' : ''); }catch(_){} };
 try{ if(localStorage.getItem('pm_pv_fold')){ $('liveCard').classList.add('folded'); $('stage').classList.remove('dockOpen'); } }catch(_){}
+// Floating geometry is UI state only. Both bottom corners resize the player.
+(()=>{
+  const card=$('liveCard'), stage=$('stage'), body=$('liveBody'), bar=card.querySelector('.dock-h');
+  let saved=null;
+  try{const state=JSON.parse(localStorage.getItem('pm_preview_rect'));
+    if(state && ['x','y','w','h'].every(k=>Number.isFinite(state[k])))saved=state;
+  }catch(_){}
+  const limit=(v,min,max)=>Math.min(max,Math.max(min,v));
+  function layout(){
+    const width=stage.clientWidth,height=stage.clientHeight;
+    if(!width||!height)return;
+    stage.classList.toggle('dockOpen',!saved&&!card.classList.contains('folded'));
+    card.style.width=limit(saved?.w??316,300,width)+'px';
+    const extra=card.classList.contains('folded')?124:card.offsetHeight-body.offsetHeight;
+    body.style.height=limit(saved?.h??320,96,Math.max(60,height-extra-12))+'px';
+    const left=limit(saved?.x??width-328,0,width-card.offsetWidth);
+    const top=limit(saved?.y??12,0,height-card.offsetHeight);
+    card.style.left=left+'px';card.style.top=top+'px';
+  }
+  function storeRect(){
+    try{localStorage.setItem('pm_preview_rect',JSON.stringify(saved));}catch(_){}
+  }
+  $('pvReset').onclick=()=>{saved=null;layout();storeRect();};
+  for(const [el,edge] of [[bar,0],[$('pvLeft'),-1],[$('pvRight'),1]]){
+    let drag=null;
+    el.onpointerdown=e=>{
+      if(e.button!==0||e.target.closest('button'))return;
+      e.preventDefault();el.setPointerCapture(e.pointerId);
+      drag={id:e.pointerId,x:e.clientX,y:e.clientY,left:card.offsetLeft,top:card.offsetTop,
+        w:card.offsetWidth,h:card.classList.contains('folded')?(saved?.h??320):body.offsetHeight};
+    };
+    el.onpointermove=e=>{
+      if(!drag||e.pointerId!==drag.id)return;
+      const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+      const {left,top,w,h}=drag;
+      if(!edge)saved={x:left+dx,y:top+dy,w,h};
+      else{
+        const width=limit(w+edge*dx,300,edge<0?left+w:stage.clientWidth-left);
+        saved={x:edge<0?left+w-width:left,y:top,w:width,
+          h:limit(h+dy,96,stage.clientHeight-top-card.offsetHeight+body.offsetHeight)};
+      }
+      layout();
+      saved.x=card.offsetLeft;saved.y=card.offsetTop;
+    };
+    el.onlostpointercapture=()=>{if(drag){drag=null;storeRect();}};
+  }
+  bar.ondblclick=e=>{if(!e.target.closest('button'))$('pvReset').click();};
+  $('pvFold').addEventListener('click',layout);
+  new ResizeObserver(layout).observe(stage);
+  new ResizeObserver(layout).observe(card);
+  layout();
+})();
+
 $('pvOnion').onclick = ()=>{ PV.onion = !PV.onion; pvDraw(); };
 $('pvNote').addEventListener('click', e=>{ const b = e.target.closest('[data-off]'); if(!b) return;
   if(b.dataset.off === 'onion') PV.onion = false; else { PV.speed = 1; PV.acc = 0; } pvDraw(); });
@@ -1646,12 +2005,12 @@ async function doPreview(){
   if(apBusy){ apAgain = true; return; }
   apBusy = true; status('渲染动画…');
   try{ const j = await api('/api/render',{spec:spec(), scale:1});
-    pvLoad(j);
+    await pvLoad(j);
     $('report').textContent = `${j.report.frames} 帧 · ${j.fps} 帧/秒 · 画布 ${j.report.size.join('×')} · 用色 ${j.report.colors_used}/${j.report.palette}`; status(status.keep > Date.now() ? status.keepMsg : '完成'); status.keep = 0;      // status.keep: a message worth reading comes back once the preview is done
   }catch(err){ status('出错：'+err.message); }
   apBusy = false; if(apAgain){ apAgain = false; doPreview(); }
 }
-function autoPreview(){ saveDraftSoon(); tilesDirty(); histSoon(); if(!$('autoPrev').checked) return; clearTimeout(apTimer); apTimer = setTimeout(doPreview, 250); }
+function autoPreview(){ queueGuide(); if(guidePart())draw(); saveDraftSoon(); tilesDirty(); histSoon(); if(!$('autoPrev').checked) return; clearTimeout(apTimer); apTimer = setTimeout(doPreview, 250); }
 $('preview').onclick = doPreview;
 $('pvMinus').onclick = ()=>pvSet(pvScale-1); $('pvPlus').onclick = ()=>pvSet(pvScale+1);
 $('sway').addEventListener('input',()=>{ $('swayv').textContent = $('sway').value; });
@@ -1679,6 +2038,7 @@ $('exportGif').onclick = async()=>{
   catch(err){ status('出错：'+err.message); $('exportResult').textContent = '导出出错：' + err.message; }
   finally{ $('exBusy').hidden = true; $('exportGif').disabled = false; } };
 $('save').onclick = async()=>{ try{ const j = await api('/api/save',{spec:spec()}); try{ localStorage.removeItem(draftKey()); }catch(e){} snap = JSON.stringify(spec()); saveBadge(); status('已保存：'+j.saved); PXI.sfx('save');}catch(err){ status('出错：'+err.message); PXI.sfx('err');} };
+for(const id of ['lsize','fsize']) for(let n=4;n<=33;n++)$(id).add(new Option(n,n));
 ['brush','zoom','tol','smartLv'].forEach(id=>$(id).addEventListener('input',()=>{
   $(id+'v').textContent = $(id).value; if(id==='zoom'){ zoom=+$('zoom').value; resize(); } }));
 ['showMasks','bobOn'].forEach(id=>$(id).addEventListener('change',draw));
@@ -1703,7 +2063,7 @@ function hasWork(){
 }
 function partFromSaved(p, i){
   const o = Object.assign(newPart(p.name), {color:COLORS[i%COLORS.length], mask:p.mask, pivot:p.pivot, layer:p.layer||'front',
-    motion:p.motion, parent:p.parent||null, preset:p.preset||'',
+    motion:p.motion, pixelStep:p.pixelStep||undefined, lineGuard:p.lineGuard||undefined, curveGuard:p.curveGuard||undefined, shadow:p.shadow||undefined, repairGuide:p.repairGuide||undefined,  parent:p.parent||null, preset:p.preset||'',
     root:p.root||null, tip:p.tip||null, path:p.path||null, lids:p.lids||null, breath:(p.breath===true||p.breath===false) ? p.breath : undefined, head:(p.head===true||p.head===false) ? p.head : undefined, arrowAuto: p.arrowAuto!==undefined ? !!p.arrowAuto : !(p.root&&p.tip)});
   if(p.preset==='pendulum' && p.motion.type==='phys' && p.motion.rigid == null){
     o.motion = {...p.motion, rigid:true, max_deg:p.motion.max_deg ?? 18};
@@ -1718,6 +2078,7 @@ async function loadSprite(path, force){
   if(!path) return;
   if(!force && path!==spritePath && hasWork() && !await ask('切换图片会清掉当前还没保存的修改，继续吗？')){ $('spriteSel').value = spritePath; return; }
   timeline = null;
+  $('rawView').checked=false;
   spritePath = path; snap = null; windSrc = null; breathPart = {name:'呼吸主体', mask:[], kind:'breath'}; editBreath = false; styleKey = ''; styleTiles = null; styleSig = ''; parts = []; cur = -1; cutUndo = []; cutRedo = []; motionSig = ''; bodyOv = null; lUndo = []; lRedo = []; lDrag = null; bodySel = false; lSel = null; lFloat = null; pvClear(); frameEdits = {}; fDrag = null; lidDrag = null; hist = []; histPos = -1; $('report').textContent=''; $('exportResult').textContent='';
   $('spriteSel').value = path; renderParts();
   img = new Image();
@@ -1901,6 +2262,7 @@ cv.addEventListener('pointermove', e=>{
   else $('coord').textContent = '';
 });
 cv.addEventListener('pointerleave', ()=>{ hoverPx = null; $('coord').textContent = ''; fxSoon(); });
+$('brush').oninput=()=>{$('brushv').textContent=2*+$('brush').value+1;};
 ['brush', 'lsize', 'tol', 'smartLv', 'fsize'].forEach(id=>$(id).addEventListener('input', ()=>fxSoon(true)));
 
 /* ---- zoom around a point, fit, pan with inertia ---- */
@@ -1962,9 +2324,9 @@ wrapEl.addEventListener('pointercancel', endPan, true);
 addEventListener('keydown', e=>{
   if(!pvKeyTarget(e)) return;
   if(e.key === '[' || e.key === ']'){ e.preventDefault(); const d = e.key === ']' ? 1 : -1;
-    if(mode === 'layer' || mode === 'frame'){ const s = $(mode === 'frame' ? 'fsize' : 'lsize'), v = Math.max(1, Math.min(3, +s.value + d)); s.value = v; status('笔刷 ' + v + ' 格'); }
+    if(mode === 'layer' || mode === 'frame'){ const s = $(mode === 'frame' ? 'fsize' : 'lsize'), v = Math.max(1, Math.min(33, +s.value + d)); s.value = v; s.dispatchEvent(new Event('change')); status('笔刷 ' + v + ' 格'); }
     else if(mode === 'cut' && tool === 'smart'){ setSmartLv(+$('smartLv').value + d); return; }
-    else { const s = $('brush'), v = Math.max(+s.min, Math.min(+s.max, +s.value + d)); s.value = v; $('brushv').textContent = v; PXI.rangeFill(s); status('笔刷 ' + v); }
+    else { const s = $('brush'), v = Math.max(+s.min, Math.min(+s.max, +s.value + d)); s.value = v; $('brushv').textContent = v*2+1; PXI.rangeFill(s); status('笔刷 ' + (v*2+1)); }
     PXI.sfx('tool'); fxSoon(); }
   else if(e.key === '0'){ e.preventDefault(); fitView(); }
   else if(e.key === '=' || e.key === '+'){ e.preventDefault(); setZoom(zoom + 1); }
@@ -2018,6 +2380,7 @@ function histGo(d){
 }
 /* a saved spec -> the editor (loading a project, undo / redo) */
 function applySpec(sp){
+  $('rawView').checked=false;
   parts = (sp.parts || []).map(partFromSaved);
   bodyOv = null;
   if(sp.body_ov && sp.body_ov.length){ bodyOv = new Int32Array(NPX()).fill(-2); sp.body_ov.forEach(([x,y,c])=>{ bodyOv[y*img.width+x] = c; }); }
@@ -2036,7 +2399,7 @@ function applySpec(sp){
 addEventListener('keydown', e=>{
   if(!(e.ctrlKey || e.metaKey)) return; const k = e.key.toLowerCase(); if(k !== 'z' && k !== 'y') return;
   const t = e.target; if((t.tagName === 'INPUT' && (t.type === 'text' || t.type === 'number')) || t.tagName === 'TEXTAREA') return;   // text undo in a field
-  if(document.querySelector('.askDlg') || !$('exportDlg').hidden) return;
+  if($('under').open || document.querySelector('.askDlg') || !$('exportDlg').hidden) return;
   e.preventDefault(); e.stopImmediatePropagation(); histGo(k === 'y' || e.shiftKey ? 1 : -1);
 }, true);
 $('tb_undo').onclick = $('c_undo').onclick = $('l_undo').onclick = $('f_undo').onclick = ()=>histGo(-1);
@@ -2209,7 +2572,7 @@ function tlRender(){
   if(!tlThumbs){                                  // one small canvas per frame, built once per render
     tlThumbs = [];
     for(let k = 0; k < n; k++){ const c = document.createElement('canvas'); c.width = PV.w; c.height = PV.h; c.style.height = th + 'px'; c.style.width = Math.round(PV.w * th / PV.h) + 'px';
-      c.getContext('2d').drawImage(PV.sheet, k * PV.w, 0, PV.w, PV.h, 0, 0, PV.w, PV.h); tlThumbs.push(c); }
+      c.getContext('2d').drawImage(PV.before || PV.sheet, k * PV.w, 0, PV.w, PV.h, 0, 0, PV.w, PV.h); tlThumbs.push(c); }
     box.innerHTML = '';
     for(let k = 0; k < n; k++){
       const cell = document.createElement('div'); cell.className = 'tlc'; cell.dataset.k = k;
@@ -2332,7 +2695,7 @@ $('m_frame').onclick = ()=>setMode(mode === 'frame' ? 'cut' : 'frame');
    Pose & keyframes: drag a part on a frame to turn it about its pivot or move it; the pose is kept as a key on that
    generated frame (part.keys). Between keys the engine tweens; physics parts trail behind the posed motion.
    ===================================================================================== */
-const POSABLE = ['swing', 'none', 'track', 'wave', 'phys', 'squeeze'];
+const POSABLE = ['swing', 'none', 'track', 'wave', 'phys', 'squeeze', 'action'];
 var pDrag = null, pPending = null, pToolV = 'rot';   // var: setMode() may run before this line
 /* "整个角色": the whole character as one more thing to pose. It only moves (whole pixels): the weight shifting back before a
    blow, the lunge into it. Its keys are rootKeys (spec.root_keys); the engine moves every frame by them and the physics
@@ -2388,7 +2751,7 @@ function pHasPx(p, sx, sy){
   if(!p._ms || p._msN !== p.mask.length){ p._ms = new Set(p.mask.map(([x, y])=>y * img.width + x)); p._msN = p.mask.length; }
   return p._ms.has(k);
 }
-function pSegs(p){ return Math.max(2, Math.min(6, +p.segs || 3)); }
+function pSegs(p){ return Math.max(2, Math.min(12, +p.segs || 3)); }
 function pBone(p){ return !p.isRoot && PV.bones && PV.bones[p.name] ? PV.bones[p.name] : null; }
 function bendsAt(keys, f, n, segs){                // the same tween as the engine (sprite_rig.bends_at)
   const nb = Math.max(0, segs - 1), val = k=>{ const b = (k.b || []).slice(0, nb).map(v=>+v || 0); while(b.length < nb) b.push(0); return b; };
@@ -2402,9 +2765,10 @@ function bendsAt(keys, f, n, segs){                // the same tween as the engi
   const a = val(k0), b = val(k1); return a.map((v, i)=>v + (b[i] - v) * u);
 }
 function pBendNow(p){ return bendsAt(poseKeys(p), pFrame(), genN(), pSegs(p)); }
-function pFine(a, bends, F){                       // sprite_rig.fine_angles
+function pFine(a, bends, F, focus=50){
+  const edge=(1-focus/100)*.5;                       // sprite_rig.fine_angles
   const sub = PV.sub || 3, out = new Array(F).fill(0); out[0] += a;
-  bends.forEach((b, j)=>{ const c = (j + 1) * sub; [[c - 1, .25], [c, .5], [c + 1, .25]].forEach(([k, w])=>{ if(k > 0 && k < F) out[k] += w * b; }); });
+  bends.forEach((b, j)=>{ const c = (j + 1) * sub; [[c - 1, edge], [c, 1-2*edge], [c + 1, edge]].forEach(([k, w])=>{ if(k > 0 && k < F) out[k] += w * b; }); });
   return out;
 }
 function pPosed(bone, ang){                        // sprite_rig.posed_bone: joints after the turns, and each segment's total turn
@@ -2432,8 +2796,10 @@ function pPixels(p){                               // the part's own pixels in f
 function pPlace(p, a, x, y, b, fr){                // where the pose puts things: f([px, py], segment) -> [px, py]
   { const r = pR(fr); x += r[0]; y += r[1]; }       // fr: the generated frame (default: this one)        // on top of the whole character's move on that frame
   const bone = pBone(p);
+  const auto = PV.autoBends?.[p.name]?.[fr ?? pFrame()];
+  if(auto && b) b=b.map((v,i)=>v+(auto[i]||0));
   if(bone && b && b.some(v=>v)){
-    const {Q, phi} = pPosed(bone, pFine(a, b, bone.length - 1));
+    const {Q, phi} = pPosed(bone, pFine(a, b, bone.length - 1, p.motion?.focus));
     return {f: (q, j)=>{ const v = pRot([q[0] - bone[j][0], q[1] - bone[j][1]], phi[j]); return [Q[j][0] + v[0] + x, Q[j][1] + v[1] + y]; }, Q: Q.map(q=>[q[0] + x, q[1] + y])};
   }
   const pv = pPivot(p) || [0, 0];
@@ -2595,7 +2961,7 @@ function pInfo(){
   if(k) $('pEase').value = k.e || 'ease';
   const ph = !!p && p.motion.type === 'phys';
   $('pFollowLab').hidden = !ph;
-  const bn = !!p && !!pBone(p); $('pSegsLab').hidden = !bn; if(bn) $('pSegs').value = String(pSegs(p));
+  const bn = !!p && !!pBone(p); $('pSegsLab').hidden = !bn; if(bn){ $('pSegs').value=String(pSegs(p)); $('pFocus').value=p.motion.focus ?? 50; $('pFocusV').textContent=$('pFocus').value+'%'; }
   if(ph){ $('pFollow').value = p.follow ?? 1; $('pFollowv').textContent = (+(p.follow ?? 1)).toFixed(1); }
   $('pKey').classList.toggle('pri', !k);
   { const need = pNeedRoom(); $('pRoom').hidden = !need; if(need) $('pRoom').textContent = PB.t('画布不够大：加大 {0} 像素', Math.ceil((need + 2) / 8) * 8); }
@@ -2614,7 +2980,8 @@ $('pPart').onchange = ()=>{
   if($('pPart').value === 'root'){ pRoot = true; pDrag = null; pInfo(); fpad.draw(); tlRender(); return; }
   const i = +$('pPart').value; if(i >= 0){ selectPart(i); pInfo(); fpad.draw(); tlRender(); } };
 ['pA', 'pX', 'pY'].forEach(id=>$(id).addEventListener('change', ()=>{ const p = pPart(); if(p) pSetKey(p, {a: +$('pA').value || 0, x: +$('pX').value || 0, y: +$('pY').value || 0, b: pBendNow(p)}); }));
-$('pSegs').onchange = ()=>{ const p = pPart(); if(!p) return; p.segs = +$('pSegs').value; p._pxs = null; pChanged(); status(PB.t('“{0}”分成 {1} 段：拖骨骼上的方块就能弯', p.name, p.segs)); };
+$('pFocus').oninput=()=>{const p=pPart();if(!p)return;p.motion.focus=+$('pFocus').value; $('pFocusV').textContent=p.motion.focus+'%';ctlSig='';pChanged();};
+$('pSegs').onchange = ()=>{ const p = pPart(); if(!p) return; p.segs = +$('pSegs').value; ctlSig='';p._pxs = null; pChanged(); status(PB.t('“{0}”分成 {1} 段：拖骨骼上的方块就能弯', p.name, p.segs)); };
 $('pEase').onchange = ()=>{ const p = pPart(); if(!p) return; const k = pKeyAt(p, pFrame()); if(!k) return;
   p.keys = poseKeys(p); p.keys.find(q=>q.f === k.f).e = $('pEase').value; pChanged(); };
 $('pKey').onclick = pKeyHere; $('pDel').onclick = pDelKey;
@@ -2786,6 +3153,218 @@ function pNeedRoom(){                             // how far posed parts reach p
   return need > 0.5 ? Math.ceil(need) : 0;
 }
 $('pRoom').onclick = ()=>{ const need = pNeedRoom(); if(need) roomChange(roomV() + Math.ceil((need + 2) / 8) * 8); };
+/* A candidate is an overlay in sprite coordinates. The editor and its
+   undo stack are only touched on Apply. Stale requests never win. */
+(()=>{
+  const dlg=$('under'), src=$('uSrc'), out=$('uOut'), pick=$('uPart');
+  let line=[], box, seq=0, timer, candidate, target, scale, pendingGuide, edgeInk;
+  let comparing=false, choices=new Map();
+  const before=$('uBefore'), cards=new Map();
+  for(const option of $('uMethod').options){
+    const button=document.createElement('button'), title=document.createElement('b'), canvas=document.createElement('canvas');
+    button.type='button'; title.textContent=option.text;button.append(title,canvas);$('uChoices').append(button);
+    cards.set(option.value,{button,canvas,title,option});
+    button.onclick=()=>{if(choices.has(option.value)){$('uMethod').value=option.value;choose();}};
+  }
+  function layout(on){
+    comparing=on;
+    $('uDiffLab').hidden=!on;
+    $('uNormal').hidden=on;$('uChoices').hidden=!on;
+    $('uCompare').setAttribute('aria-pressed',String(on));
+    $('uCompare').textContent=on?'返回前后对比':'四种模式并排';
+    $('uTip').textContent=on?'点选任意一栏，再试播或应用。数字是相对当前底图改变的格数。':'在左图沿遮挡边界点两下或多下。只处理首尾点之间的范围，取样侧补色，另一侧留透明。不画线则补整个部件。';
+  }
+  $('uCompare').onclick=()=>{layout(!comparing);preview();};
+  for(const id of ['uOnly','uTint','uDiff'])$(id).onchange=()=>{
+    if(id==='uOnly' && $('uOnly').checked)$('uDiff').checked=false;
+    if(id==='uDiff' && $('uDiff').checked)$('uOnly').checked=false;
+    if(timer || $('uPlay').disabled)preview();else paint();
+  };
+  function changes(pixels,old){
+    return pixels.filter(([x,y,c])=>old[y*img.width+x]!==c);
+  }
+  function drawBase(canvas,old,diff,isBefore=false,compare=false){
+    const {x,y,w,h}=box, ctx=canvas.getContext('2d');
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    function cell(i,j,c){
+      if(c<0)return;
+      ctx.fillStyle='#'+c.toString(16).padStart(6,'0');
+      ctx.fillRect((i-x)*scale,(j-y)*scale,scale,scale);
+    }
+    if(!compare && !$('uOnly').checked){
+      for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++)cell(i,j,old[j*img.width+i]);
+    }
+    for(const [i,j,c] of diff){
+      const u=(i-x)*scale,v=(j-y)*scale;
+      ctx.clearRect(u,v,scale,scale);cell(i,j,isBefore?old[j*img.width+i]:c);
+      if(!isBefore && ($('uTint').checked || (($('uOnly').checked || compare) && c<0))){
+        ctx.fillStyle=c<0?'rgba(255,141,49,.72)':'rgba(0,210,200,.48)';ctx.fillRect(u,v,scale,scale);
+      }
+    }
+  }
+  function choose(){
+    const method=$('uMethod').value, entry=choices.get(method);
+    if(!entry)return;
+    candidate=entry.pixels;pendingGuide=entry.guide;
+    $('uDepth').disabled=method!=='texture';
+    $('uInset').disabled=['solid','clear'].includes(method);
+    $('uEdge').disabled=method==='clear';
+    $('uPlay').disabled=$('uApply').disabled=!candidate.length;
+    $('uInfo').textContent=candidate.length?PB.t('实际改变 {0} 格',changes(candidate,bodyContent()).length):'无可写像素，检查取样侧和覆盖选项';
+    paint();
+  }
+  function stop(){
+    clearTimeout(timer);timer=null; $('uPlay').textContent='试播动作'; $('uView').textContent='修补后 · 底图';
+  }
+  function crop(method){
+    target=parts[+pick.value]; line=[];
+    const saved=target.repairGuide;
+    edgeInk=saved?.ink ?? ink;
+    $('uInk').style.background='#'+edgeInk.toString(16).padStart(6,'0');
+    $('uDepth').value=saved?.depth ?? 4;
+    $('uReplace').checked=false;
+    $('uMethod').value=(typeof method==='string' && method)||saved?.mode || (saved?.texture?'texture':'tone');
+    $('uEdge').checked=false;
+    if(saved && Array.isArray(saved.line)){
+      line=saved.line.map(q=>q.slice()); $('uSide').value=saved.side;
+      $('uInset').value=saved.inset;
+      $('uEdge').checked=saved.ink!=null;
+    }
+    const xs=target.mask.map(q=>q[0]), ys=target.mask.map(q=>q[1]);
+    const low=v=>Math.max(0,v.reduce((a,b)=>Math.min(a,b))-10);
+    const high=(v,n)=>Math.min(n,v.reduce((a,b)=>Math.max(a,b))+11);
+    const x=low(xs), y=low(ys), w=high(xs,img.width)-x, h=high(ys,img.height)-y;
+    box={x,y,w,h}; scale=Math.max(1,Math.floor(Math.min(380/w,innerHeight*.48/h)));
+    for(const c of [src,out,before,...Array.from(cards.values(),v=>v.canvas)]){c.width=w*scale;c.height=h*scale;}
+    preview();
+  }
+  function paint(){
+    const {x,y,w,h}=box, c=src.getContext('2d');
+    c.imageSmoothingEnabled=false; c.clearRect(0,0,src.width,src.height);
+    c.drawImage(img,x,y,w,h,0,0,src.width,src.height);
+    c.fillStyle='rgba(90,185,255,.26)';
+    for(const [i,j] of target.mask)c.fillRect((i-x)*scale,(j-y)*scale,scale,scale);
+    const vertical=['up','down'].includes($('uSide').value), axis=vertical?0:1;
+    const pts=line.slice().sort((a,b)=>a[axis]-b[axis]).map(([i,j])=>[(i-x+.5)*scale,(j-y+.5)*scale]);
+    c.strokeStyle='#ffb547';c.lineWidth=2;c.beginPath();
+    for(const [u,v] of pts)c.lineTo(u,v); c.stroke();
+    for(const [u,v] of pts){c.fillStyle='#16161b';c.fillRect(u-4,v-4,8,8);c.fillStyle='#ffb547';c.fillRect(u-3,v-3,6,6);}
+    const old=bodyContent(), diff=changes(candidate||[],old);
+    $('uLegend').textContent='青色为补色，橙色为擦除';
+    $('uLegend').hidden=!$('uTint').checked&&!$('uOnly').checked;
+    if(comparing){
+      $('uTip').textContent=$('uDiff').checked?'点选任意一栏切换基准，数字是与基准不同的格数。':'点选任意一栏，再试播或应用。数字是相对当前底图改变的格数。';
+      const reference=$('uMethod').value, compare=$('uDiff').checked;
+      const baseline=old.slice();
+      for(const [i,j,k] of diff)baseline[j*img.width+i]=k;
+      if(compare){
+        $('uLegend').hidden=false;
+        $('uLegend').textContent='选中栏为基准，其他栏仅显示差异。橙色为透明。';
+      }
+      for(const [key,{button,canvas,title,option}] of cards){
+        const entry=choices.get(key), edits=changes(entry?.pixels||[],old);
+        button.disabled=!entry;
+        button.setAttribute('aria-pressed',String(key===$('uMethod').value));
+        if(compare && entry && key!==reference){
+          const other=old.slice(), delta=[];
+          for(const [i,j,k] of edits)other[j*img.width+i]=k;
+          for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++){
+            const k=j*img.width+i;
+            if(other[k]!==baseline[k])delta.push([i,j,other[k]]);
+          }
+          title.textContent=option.text+' · '+delta.length+' px';
+          drawBase(canvas,old,delta,false,true);
+        }else{
+          title.textContent=option.text+(entry?(compare?' · '+PB.t('基准'):' · '+edits.length+' px'):' …');
+          drawBase(canvas,old,edits);
+        }
+      }
+    }else{
+      drawBase(before,old,diff,true);drawBase(out,old,diff);
+    }
+  }
+  async function preview(){
+    const id=++seq, side=$('uSide').value;
+    stop();candidate=null;choices.clear();paint();const method=$('uMethod').value;
+    $('uDepth').disabled=method!=='texture';
+    $('uInset').disabled=['solid','clear'].includes(method);
+    $('uEdge').disabled=method==='clear'; $('uApply').disabled=$('uPlay').disabled=true;
+    const axis=['up','down'].includes(side)?0:1;
+    if(line.length && new Set(line.map(q=>q[axis])).size<2){
+      $('uInfo').textContent=axis?'请在另一行再点一下':'请在另一列再点一下'; return;
+    }
+    const guide={part:target.name,side,line:line.slice(),inset:Math.max(0,Math.min(12,Math.round(+$('uInset').value))),mode:method,color:method==='solid'?ink:undefined,
+      depth:Math.min(16,Math.max(1,Math.round(+$('uDepth').value))),replace:$('uReplace').checked,ink:$('uEdge').checked && line.length?edgeInk:null};
+    $('uInfo').textContent='正在计算…';
+    try{
+      const current=spec(), methods=comparing?[...cards.keys()]:[method];
+      const entries=await Promise.all(methods.map(async mode=>{
+        const config={...guide,mode,color:mode==='solid'?ink:undefined,ink:mode==='clear'?null:guide.ink};
+        const {pixels}=await api('/api/fill',{spec:current,guide:config});
+        return [mode,{pixels,guide:config}];
+      }));
+      if(id!==seq || !dlg.open)return;
+      choices=new Map(entries);choose();
+    }catch(e){if(id===seq)$('uInfo').textContent=e.message;}
+  }
+  src.onclick=e=>{
+    const r=src.getBoundingClientRect(), {x,y,w,h}=box;
+    const i=x+Math.floor((e.clientX-r.left)*w/r.width), j=y+Math.floor((e.clientY-r.top)*h/r.height);
+    const k=['up','down'].includes($('uSide').value)?0:1;
+    line=line.filter(q=>q[k]!==[i,j][k]);line.push([i,j]);preview();
+  };
+  pick.onchange=crop;
+  for(const k of ['uSide','uInset','uMethod','uDepth','uReplace'])$(k).onchange=preview;
+  $('uEdge').onchange=()=>{
+    edgeInk=ink; $('uInk').style.background='#'+ink.toString(16).padStart(6,'0'); preview();
+  };
+  $('uUndo').onclick=()=>{line.pop();preview();};
+  $('uClear').onclick=()=>{line=[];preview();};
+  $('uPlay').onclick=async()=>{
+    if(timer){preview();return;}
+    layout(false);paint();
+    const id=++seq, s=spec(), a=bodyOv?bodyOv.slice():new Int32Array(NPX()).fill(-2);
+    for(const [x,y,c] of candidate)a[y*img.width+x]=c;
+    s.body_ov=encPx(a,-2);
+    $('uPlay').disabled=true; $('uView').textContent='正在计算…';
+    try{
+      const j=await api('/api/render',{spec:s,scale:1});
+      const im=new Image();im.src=j.sheet;await im.decode();
+      if(id!==seq || !dlg.open)return;
+      const {x,y,w,h}=box,ctx=out.getContext('2d'),m=j.margin;
+      ctx.imageSmoothingEnabled=false;
+      $('uView').textContent='动作预览'; $('uPlay').textContent='查看底图';let i=0;
+      function tick(){
+        ctx.clearRect(0,0,out.width,out.height);
+        ctx.drawImage(im,i*j.report.size[0]+m+x,y+m,w,h,0,0,out.width,out.height);
+        timer=setTimeout(tick,j.report.durations[i]||100);i=(i+1)%j.report.frames;
+      }
+      tick();
+    }catch(e){if(id===seq){$('uInfo').textContent=e.message;stop();}}
+    finally{if(id===seq)$('uPlay').disabled=false;}
+  };
+  $('uApply').onclick=()=>{
+    if(!candidate?.length || parts[+pick.value]!==target)return;
+    histNow();lSnap();lFloat=null; const ov=ownBody();
+    for(const [x,y,c] of candidate)ov[y*img.width+x]=c;
+    const {part,replace,...saved}=pendingGuide;
+    target.repairGuide=saved;fillDraft.delete(target);
+    cur=+pick.value;bodySel=mode==='layer';dlg.close();tileCache.clear();renderParts();layerInfo();draw();autoPreview();histNow();
+    status('已修补底图，可撤销');
+  };
+  $('uCancel').onclick=()=>dlg.close();
+  dlg.onclose=()=>{++seq;stop();candidate=null;};
+  dlg.addEventListener('keydown',e=>e.stopPropagation());
+  $('l_guide').onclick=()=>openGuide();
+  $('openFill').onclick=()=>openGuide($('fillChoice').value);
+  function openGuide(method){
+    pick.replaceChildren();
+    parts.forEach((p,i)=>{if(isLayer(p)&&p.mask.length)pick.add(new Option(p.name,i,false,i===cur));});
+    if(!pick.options.length){status('请先划分一个可移动的部件');return;}
+    layout(false);$('uDiff').checked=$('uOnly').checked=$('uTint').checked=false;
+    $('uReplace').checked=false;dlg.showModal();crop(method);
+  };
+})();
 </script>
 </body>
 </html>

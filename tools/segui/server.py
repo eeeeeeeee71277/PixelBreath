@@ -211,8 +211,12 @@ class H(BaseHTTPRequestHandler):
             self.send_header(k, v)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            # Closing a view can cancel a pending tile or preview request.
+            self.close_connection = True
 
     def do_GET(self):
         u = urlparse(self.path)
@@ -346,11 +350,20 @@ class H(BaseHTTPRequestHandler):
                 out.mkdir(parents=True, exist_ok=True)
                 (out / name).write_bytes(base64.b64decode(data["data"].split(",")[-1]))
                 return self.send(200, {"path": f"data/inputs/uploads/{name}"})
+            if self.path == "/api/influence":
+                spec = data["spec"]
+                check_sprite(spec["sprite"])
+                spec["sprite"] = str(ROOT / spec["sprite"])
+                heat, pose, peak, count = sprite_rig.motion_footprint(spec, data["part"])
+                return self.send(200, {"heat": png_b64(heat), "pose": png_b64(pose),
+                                       "peak": peak, "count": count})
             if self.path == "/api/fill":
                 spec = data["spec"]
                 check_sprite(spec["sprite"])
                 spec["sprite"] = str(ROOT / spec["sprite"])
-                return self.send(200, {"pixels": sprite_rig.repair_body(spec)})
+                guide = data.get("guide")
+                pixels = sprite_rig.guided_repair(spec, guide) if guide else sprite_rig.repair_body(spec)
+                return self.send(200, {"pixels": pixels})
             if self.path == "/api/export":
                 spec = data["spec"]
                 check_sprite(spec["sprite"])
@@ -412,7 +425,10 @@ class H(BaseHTTPRequestHandler):
                         if p.get("keys"):                         # the tiles show the motion style, not the poses
                             p = dict(p, keys=None)
                         parts.append(p)
-                    grids, pal = sprite_rig.render_frames(dict(spec, parts=parts, frames=8, frame_edits=None, root_keys=None))
+                    # Eight frames truncate the hit-stop or collapse a held wave to two poses.
+                    timed = v["motion"].get("action") in ("ribbon", "ripple")
+                    count = max(2, min(32, int(spec.get("frames", 8)))) if timed else 8
+                    grids, pal = sprite_rig.render_frames(dict(spec, parts=parts, frames=count, frame_edits=None, root_keys=None))
                     h, w = grids[0].shape
                     cx0, cx1, cy0, cy1 = max(0, x0 + M), min(w, x1 + M + 1), max(0, y0 + M), min(h, y1 + M + 1)
                     k = max(1, min(6, box // max(1, cx1 - cx0), box // max(1, cy1 - cy0)))
@@ -432,9 +448,11 @@ class H(BaseHTTPRequestHandler):
                 check_sprite(spec["sprite"])
                 spec["sprite"] = str(ROOT / spec["sprite"])
                 # every frame side by side at 1x, inline: the page plays it itself (pause, step, slow motion, onion skin)
-                png, rep = sprite_rig.preview_sheet(spec)
+                before = io.BytesIO()
+                png, rep = sprite_rig.preview_sheet(spec, source_png=before)
+                raw = "data:image/png;base64," + base64.b64encode(before.getvalue()).decode() if before.tell() else None
                 sheet = "data:image/png;base64," + base64.b64encode(png).decode()
-                return self.send(200, {"sheet": sheet, "fps": int(spec.get("fps", 10)), "margin": sprite_rig.MARGIN + sprite_rig.room(spec), "report": rep})
+                return self.send(200, {"sheet": sheet, "before": raw, "fps": int(spec.get("fps", 10)), "margin": sprite_rig.MARGIN + sprite_rig.room(spec), "report": rep})
         except Exception as e:  # report to the UI instead of dropping the connection
             return self.send(500, {"error": f"{type(e).__name__}: {e}"})
         return self.send(404, {"error": "not found"})

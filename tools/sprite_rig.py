@@ -24,6 +24,11 @@ from PIL import Image, ImageDraw
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import curve_ink  # noqa: E402
+import ink_lines  # noqa: E402
+import part_shadow  # noqa: E402
+import underpaint  # noqa: E402
+import part_actions  # noqa: E402
 from normalize_sprite import preview  # noqa: E402
 
 U = 8          # supersampling factor for rotation
@@ -288,7 +293,7 @@ def shift_nowrap(g, dx, dy):
 # Between keys the pose is tweened ("e" of the key the stretch starts from); the loop wraps round, so the last key
 # tweens back to the first. A part hanging from a posed part (part["parent"]) goes along with it.
 # ---------------------------------------------------------------------------------------------
-POSABLE = ("swing", "none", "track", "wave", "phys", "squeeze")     # the parts drawn on their own (the rest is painted into the body)
+POSABLE = ("swing", "none", "track", "wave", "phys", "squeeze", "action")     # the parts drawn on their own (the rest is painted into the body)
 
 
 def pose_pivots(spec):
@@ -394,7 +399,7 @@ SUB = 3                                                  # fine segments per joi
 
 def part_segs(p):
     try:
-        return max(2, min(6, int(p.get("segs") or 3)))
+        return max(2, min(12, int(p.get("segs") or 3)))
     except (TypeError, ValueError):
         return 3
 
@@ -407,15 +412,15 @@ def bone_points(p, masks, pcs, piv):
     """Rest bone of a bendable part, resampled to segs * SUB fine segments (padded coordinates), or None if the part
     cannot bend (rigid parts). A drawn curve bone is followed; otherwise a straight line from the pivot to the far end."""
     t = p["motion"].get("type")
-    if (t == "phys" and is_rigid(p)) or t not in ("phys", "none"):
+    if (t == "phys" and is_rigid(p)) or t not in ("phys", "none", "action"):
         return None
     mk = pcs[p["name"]] >= 0 if pcs is not None and p["name"] in pcs else masks[p["name"]]
     if not mk.any():
         return None
-    cv = curve_skeleton(p) if t == "phys" else None
+    cv = curve_skeleton(p) if t in ("phys", "action") else None
     if cv is not None:
         pts = np.vstack([cv[0], cv[0][-1] + cv[1][-1]])
-    elif t == "phys":
+    elif t in ("phys", "action"):
         P, a, _, L = phys_geometry(mk, p)
         pts = np.array([P, P + a * L])
     else:
@@ -428,17 +433,24 @@ def bone_points(p, masks, pcs, piv):
     if cum[-1] < 2:
         return None
     F = part_segs(p) * SUB
-    s = np.linspace(0, cum[-1], F + 1)
+    if t == "action" and p["motion"].get("action") == "hinge":
+        # Place the hinge at an exact arc length, keeping all segments
+        # before and after it ordered even when the handle is near an end.
+        k, fraction = part_actions.hinge(p["motion"], part_segs(p))
+        s = np.interp(np.arange(F+1), [0,k*SUB,F], [0,cum[-1]*fraction,cum[-1]])
+    else:
+        s = np.linspace(0, cum[-1], F + 1)
     return np.stack([np.interp(s, cum, pts[:, 0]), np.interp(s, cum, pts[:, 1])], 1)
 
 
-def fine_angles(a, bends, F):
+def fine_angles(a, bends, F, focus=50):
     """Turn at every fine joint (0 = the root): the root turn a, and each joint's bend spread 1/4, 1/2, 1/4 round it."""
+    side = .5 * (1 - float(np.clip(focus, 0, 100))/100)
     out = [0.0] * F
     out[0] += a
     for j, b in enumerate(bends, 1):
         c = j * SUB
-        for k, w in ((c - 1, 0.25), (c, 0.5), (c + 1, 0.25)):
+        for k, w in ((c - 1, side), (c, 1-2*side), (c + 1, side)):
             if 0 < k < F:
                 out[k] += w * b
     return out
@@ -458,14 +470,16 @@ def posed_bone(bone, angles):
 BEND_U = 4
 
 
-def bend_part(g, bone, angles):
+def bend_part(g, bone, angles, ink=None, action=None):
     """Bend a part's pixels along its bone. Every pixel belongs to the nearest fine segment and turns with it (backward
     mapped on a supersampled grid, block majority: no new colours, crisp edges). Where a bend opens a gap on its outer
     side, the segments next to the joint reach a little past it to fill it."""
     H, W = g.shape
     ys, xs = np.nonzero(g >= 0)
     if not len(ys) or not any(angles):
-        return g
+        return ink.draw(ink.fabric, lambda y, x: (y, x)) if isinstance(ink, curve_ink.Binding) else g
+    if isinstance(ink, curve_ink.Binding):
+        g = ink.fabric
     F = len(bone) - 1
     A, B = bone[:-1], bone[1:]
     d = B - A
@@ -479,6 +493,25 @@ def bend_part(g, bone, angles):
     thick = float(dist.min(0).max()) + 1.0               # how far the part reaches from its bone
     Q = posed_bone(bone, angles)
     phis = np.cumsum(angles)
+    widths = part_actions.joint_width(angles, action) if action else None
+    normals = np.column_stack((-d[:,1],d[:,0]))/np.sqrt(ln2)[:,None]
+
+    if widths is not None:
+        # Bound foreshortening by each segment's actual transverse span.
+        side = (px-A[own_i,0])*normals[own_i,0]+(py-A[own_i,1])*normals[own_i,1]
+        lo,hi = np.full(F,np.inf),np.full(F,-np.inf)
+        np.minimum.at(lo,own_i,side)
+        np.maximum.at(hi,own_i,side)
+        widths = np.maximum(widths,3/np.maximum(3,hi-lo+1))
+
+    def cross(j, x, y, inverse=False):
+        if widths is None:
+            return x,y
+        nx,ny = normals[j,0],normals[j,1]
+        gain = 1/widths[j] if inverse else widths[j]
+        delta = (nx*x+ny*y)*(gain-1)
+        return x+nx*delta,y+ny*delta
+
     U = BEND_U
     allx, ally = [float(xs.min()), float(xs.max() + 1)], [float(ys.min()), float(ys.max() + 1)]
     for j in range(F):                                   # the box the bent part can occupy
@@ -487,7 +520,7 @@ def bend_part(g, bone, angles):
             continue
         for cx in (px[sel].min() - 1, px[sel].max() + 1):
             for cy in (py[sel].min() - 1, py[sel].max() + 1):
-                v = rot_vec((cx - A[j, 0], cy - A[j, 1]), phis[j])
+                v = rot_vec(cross(j, cx - A[j, 0], cy - A[j, 1]), phis[j])
                 allx.append(Q[j, 0] + v[0])
                 ally.append(Q[j, 1] + v[1])
     x0, x1 = max(0, int(math.floor(min(allx))) - 2), min(W, int(math.ceil(max(allx))) + 3)
@@ -496,15 +529,30 @@ def bend_part(g, bone, angles):
     if hb <= 0 or wb <= 0:
         return -np.ones_like(g)
     big = -np.ones((hb * U, wb * U), int)
-    gy, gx = np.mgrid[0:hb * U, 0:wb * U]
-    cxs = x0 + (gx + 0.5) / U - 0.5                     # supersample centres in pixel coordinates
-    cys = y0 + (gy + 0.5) / U - 0.5
-    for exact in (False, True):                          # first the gap fillers, then every segment's own pixels on top
+    # Restrict each inverse pass to the transformed footprint of the
+    # owner segments it can sample. Long diagonal limbs otherwise allocate
+    # full bounding-box float arrays twice for every fine segment.
+    x_centres = x0 + (np.arange(wb * U) + .5) / U - .5
+    y_centres = y0 + (np.arange(hb * U) + .5) / U - .5
+    for exact in (False, True):
         for j in range(F):
+            sel = own_i == j if exact else np.abs(own_i - j) == 1
+            if not sel.any():
+                continue
             c, s_ = math.cos(math.radians(-phis[j])), math.sin(math.radians(-phis[j]))
-            rx, ry = cxs - Q[j, 0], cys - Q[j, 1]
-            sx = A[j, 0] + c * rx - s_ * ry
-            sy = A[j, 1] + s_ * rx + c * ry
+            ox, oy = cross(j, px[sel] - A[j, 0], py[sel] - A[j, 1])
+            tx = Q[j, 0] + c * ox + s_ * oy
+            ty = Q[j, 1] - s_ * ox + c * oy
+            # A rotated unit pixel extends at most sqrt(2)/2 along either axis.
+            left, right = np.searchsorted(x_centres, [tx.min()-1, tx.max()+1])
+            top, bottom = np.searchsorted(y_centres, [ty.min()-1, ty.max()+1])
+            if left >= right or top >= bottom:
+                continue
+            tile = big[top:bottom, left:right]
+            rx = x_centres[None, left:right] - Q[j, 0]
+            ry = y_centres[top:bottom, None] - Q[j, 1]
+            sx, sy = cross(j,c*rx-s_*ry,s_*rx+c*ry,True)
+            sx, sy = sx+A[j,0], sy+A[j,1]
             xi, yi = np.floor(sx + 0.5).astype(int), np.floor(sy + 0.5).astype(int)
             ok = (xi >= 0) & (xi < W) & (yi >= 0) & (yi < H)
             o = np.full(xi.shape, -2)
@@ -517,9 +565,9 @@ def bend_part(g, bone, angles):
                     near |= (o == j - 1) & (np.hypot(sx - A[j, 0], sy - A[j, 1]) <= thick)
                 if j < F - 1:
                     near |= (o == j + 1) & (np.hypot(sx - B[j, 0], sy - B[j, 1]) <= thick)
-                hit = near & (big < 0)
+                hit = near & (tile < 0)
             if hit.any():
-                big[hit] = g[yi[hit], xi[hit]]
+                tile[hit] = g[yi[hit], xi[hit]]
     blk = big.reshape(hb, U, wb, U).transpose(0, 2, 1, 3).reshape(hb, wb, U * U)
     opaque = (blk >= 0).sum(-1) >= int(0.45 * U * U)
     res = -np.ones((H, W), int)
@@ -532,6 +580,14 @@ def bend_part(g, bone, angles):
         cnt = np.bincount((np.arange(P_)[:, None] * (K + 1) + rank).ravel(), minlength=P_ * (K + 1)).reshape(P_, K + 1)
         box = res[y0:y1, x0:x1]
         box[opaque] = cols[cnt[:, :K].argmax(-1)]
+    if ink is not None:
+        def project(y,x):
+            j = own[np.rint(y).astype(int), np.rint(x).astype(int)]
+            a = np.deg2rad(phis[j])
+            dx,dy = cross(j,x-A[j,0],y-A[j,1])
+            return (Q[j,1]+np.sin(a)*dx+np.cos(a)*dy,
+                    Q[j,0]+np.cos(a)*dx-np.sin(a)*dy)
+        return ink_lines.restore(g,res,ink,project)
     return res
 
 
@@ -579,12 +635,41 @@ def pose_chain(spec, part, own=True):
 def pose_pivot(p, masks, pcs=None):
     """Where a part turns when it is posed (padded coordinates): a physics part about the root of its arrow (as its
     physics does), any other about its pivot, else the middle of its top pixels."""
-    if p["motion"].get("type") == "phys":
+    if p["motion"].get("type") in ("phys", "action"):
         mk = pcs[p["name"]] >= 0 if pcs is not None and p["name"] in pcs else masks[p["name"]]
         P = phys_geometry(mk, p)[0]
         return float(P[0]), float(P[1])
     a = part_anchor(p, masks)
     return (float(a[0]), float(a[1])) if a is not None else (0.0, 0.0)
+
+
+def action_interior(base, hole, selected):
+    """Only fill connected cuts enclosed by body pixels, at any size.
+
+    A cut touching transparent background, a manually erased cell or a
+    different cut stays on the original limited-reach path.
+    """
+    active = hole & selected
+    if not active.any():
+        return active
+    # Work on the cut only. A full-frame flood from the canvas edges would
+    # miss transparent islands, for example between a raised arm and a face.
+    outside = (base < 0) & ~active
+    starts = active & dilate_cross(outside)
+    starts[[0,-1],:] |= active[[0,-1],:]
+    starts[:,[0,-1]] |= active[:,[0,-1]]
+    if not starts.any():
+        return active
+    todo = np.pad(active, 1)
+    stack = np.flatnonzero(np.pad(starts, 1)).tolist()
+    width = todo.shape[1]
+    flat = todo.ravel()
+    while stack:
+        i = stack.pop()
+        if flat[i]:
+            flat[i] = False
+            stack.extend(j for j in (i-1, i+1, i-width, i+width) if flat[j])
+    return todo[1:-1,1:-1]
 
 
 def inpaint_holes(base, hole, reach=2):
@@ -864,12 +949,56 @@ def _components(mask):
     return out
 
 
+def iris_pixels(g, pal, box, mask):
+    """Locate a central iris below the lash line, excluding skin, whites and catchlights."""
+    x0, y0, x1, y1 = box
+    y, x = np.where(mask[y0:y1+1, x0:x1+1])
+    y, x = y+y0, x+x0
+    colors = pal[g[y, x]].astype(float)
+    light = colors.mean(1)
+    chroma = colors.max(1)-colors.min(1)
+    valid = ((g[y, x] >= 0) & (light >= 34) & (light <= 185)
+             & (y >= y0 + max(1, round(.25*(y1-y0))))
+             & (abs(x-(x0+x1)/2) <= max(1, (x1-x0)*.36)))
+    # Prefer coloured iris tones; avoid extending along a neutral eyelash.
+    tinted = valid & (chroma >= 14)
+    if tinted.any():
+        peak = np.argmax(chroma*tinted)
+        hue = colors-light[:, None]
+        valid &= (chroma >= 10) & ((hue @ hue[peak]) > 0)
+    else:
+        valid &= light <= 142
+    region = np.zeros_like(mask)
+    region[y[valid], x[valid]] = True
+    components = _components(region)
+    return max(components, key=lambda c: int(c.sum())) if components else region
+
+
+def iris_shades(g, pal, spec, masks):
+    """Reserve softly tinted shades only for enabled eye parts."""
+    tones = set()
+    for p in spec['parts']:
+        if p['motion']['type'] != 'blink' or not p['motion'].get('irisLight'):
+            continue
+        mask = masks[p['name']]
+        for box in eye_boxes(mask):
+            tones.update(g[iris_pixels(g, pal, box, mask)].tolist())
+    if not tones:
+        return pal, {}
+    colors = list(map(tuple, pal.tolist()))
+    lut = {}
+    for c in sorted(tones):
+        shade = tuple(np.rint(pal[c].astype(float)*.78 + .22*np.array([241,235,247])).astype(int))
+        if shade not in colors:
+            if len(colors) >= 255:
+                continue
+            colors.append(shade)
+        lut[c] = colors.index(shade)
+    return np.asarray(colors, np.uint8), lut
+
+
 def look_eyes(g, pal, boxes, only, dx):
-    """Glance sideways: the iris moves one pixel inside the eye white, nothing else changes.
-    Per eye (box): the rows below the upper lid hold the iris; iris = painted, not light, not a lid / lash colour, the
-    largest connected piece (so a dark outline pixel at the eye's edge stays). The eye white is the lightest light colour
-    in or right next to the painted eye that is not the skin around it. The iris may only move onto iris or eye-white
-    cells (it is clipped at the eye's edge) and the cells it leaves become eye white. No eye white -> that eye stays."""
+    """Shift the iris within the eye. Sample the local sclera for uncovered pixels."""
     if not dx:
         return g
     g = g.copy()
@@ -880,9 +1009,6 @@ def look_eyes(g, pal, boxes, only, dx):
         win = np.zeros(g.shape, bool)
         win[top:y1 + 1, max(0, x0 - 1):min(W, x1 + 2)] = True
         painted = only & (g >= 0)
-        lid = np.zeros(g.shape, bool)
-        lid[y0:top, x0:x1 + 1] = painted[y0:top, x0:x1 + 1]
-        lid_cols = set(np.unique(g[lid]).tolist())
         is_light = (g >= 0) & (light[np.maximum(g, 0)] > 480)
         near = dilate_cross(only) & is_light
         eye = win & (painted | near)
@@ -892,18 +1018,27 @@ def look_eyes(g, pal, boxes, only, dx):
         whites = [c for c in np.unique(g[eye & is_light]) if c != skin]
         if not whites:
             continue
-        white = int(max(whites, key=lambda c: int(light[c])))
-        iris = eye & painted & ~is_light & ~np.isin(g, list(lid_cols))
-        comps = _components(iris)
-        if not comps:
+        # Move the complete iris, including its lighter tones. The vacated
+        # edge uses nearby sclera shading instead of the brightest glint.
+        iris = iris_pixels(g, pal, (x0, y0, x1, y1), only)
+        if not iris.any():
             continue
-        iris = max(comps, key=lambda c: int(c.sum()))
-        allowed = iris | (eye & (g == white))
+        rgb = pal.astype(float)
+        neutral = [c for c in whites if np.ptp(rgb[c]) < 22]
+        if not neutral:
+            continue
+        sclera = eye & np.isin(g, neutral)
+        white = max(neutral, key=lambda c: (np.count_nonzero(g[sclera] == c), -light[c]))
+        allowed = iris | sclera
         src = np.where(iris, g, -1)
-        moved = np.roll(src, dx, 1)
+        moved = shift_nowrap(src, dx, 0)
         moved[~allowed] = -1
         new = g.copy()
-        new[iris] = white
+        for y, x in zip(*np.where(iris & (moved < 0))):
+            if not (0 <= x+dx < W and allowed[y, x+dx]):
+                continue
+            adjacent = [g[y, j] for j in (x-dx, x-2*dx) if 0 <= j < W and sclera[y, j]]
+            new[y, x] = min([white, *adjacent], key=lambda c: light[c])
         put = moved >= 0
         new[put] = moved[put]
         g = new
@@ -992,7 +1127,7 @@ def head_offsets(mo, spec, n):
 
 def part_anchor(p, masks):
     """Where a part hangs from (padded coordinates): its arrow's root, its pivot, else the middle of its top pixels."""
-    r = p.get("root") if p["motion"].get("type") == "phys" and p.get("root") else None
+    r = p.get("root") if p["motion"].get("type") in ("phys", "action") and p.get("root") else None
     if r is None and p.get("pivot") and (p["pivot"][0] or p["pivot"][1]):
         r = p["pivot"]
     if r is not None:
@@ -1139,14 +1274,14 @@ def _wave_geometry(shape, packed_mask, pivot, axis_deg):
     return P, a, t, L
 
 
-def wave_part(g0, mask, mo, pivot, t):
+def wave_part(g0, mask, mo, pivot, t, ink=None):
     """Root-anchored wave: every pixel is displaced by (lateral * sin + lift * sin') with a profile that grows from
     0 at the root to 1 at the tip (profile^pw), plus a travelling-wave phase lag along the axis (kax) and across
     it (ktan). Backward mapping (3 fixed-point steps), so no holes appear; the part never leaves its own mask
     pixels, only moves them. Pixel-safe: no new colours."""
     P, a, tn, L = wave_geometry(mask, pivot, mo.get("axis"))
     H, W = g0.shape
-    part = np.where(mask, g0, -1)
+    part = ink.fabric if isinstance(ink, curve_ink.Binding) else np.where(mask, g0, -1)
     oy, ox = np.mgrid[0:H, 0:W].astype(float)
     sx, sy = ox.copy(), oy.copy()
     A_lat, A_ax = float(mo.get("amp", 0)), float(mo.get("lift", 0))
@@ -1168,6 +1303,8 @@ def wave_part(g0, mask, mo, pivot, t):
     ok = (xi >= 0) & (xi < W) & (yi >= 0) & (yi < H)
     out = -np.ones_like(g0)
     out[ok] = part[yi[ok], xi[ok]]
+    if ink is not None:
+        return ink_lines.field(out,part,ink,dx,dy)
     return out
 
 
@@ -1423,7 +1560,7 @@ def phys_part_frames_uncached(g0, mask, part, spec, n, hyst=0.2, anchors=(), zou
                 if ci == 0 and own is not None and own.get("bone") is not None:      # its own bends move the tip too
                     bd = bends_at(keys, fj, n, own["segs"])
                     if any(bd):
-                        ang_f = fine_angles(pa, bd, len(own["bone"]) - 1)
+                        ang_f = fine_angles(pa, bd, len(own["bone"]) - 1, part["motion"].get("focus", 50))
                         Qb = posed_bone(own["bone"], ang_f)
                         tb = own["bone"][-1]
                         dx_, dy_ = rot_vec((px_ - tb[0], py_ - tb[1]), sum(ang_f))
@@ -1451,12 +1588,16 @@ def phys_part_frames_uncached(g0, mask, part, spec, n, hyst=0.2, anchors=(), zou
         pa, ox_, oy_ = pose_at(own["keys"], i, n)
         bd = bends_at(own["keys"], i, n, own["segs"]) if own.get("bone") is not None else []
         if any(bd):
-            res = bend_part(res, own["bone"], fine_angles(pa, bd, len(own["bone"]) - 1))
+            res = bend_part(res, own["bone"], fine_angles(pa, bd, len(own["bone"]) - 1, part["motion"].get("focus", 50)),part.get("_ink"))
         elif pa:
             res = transform_chain(res, [(own["piv"], pa)])
         return shift_nowrap(res, int(round(ox_)), int(round(oy_)))
     H, W = g0.shape
     piece = np.where(mask, g0, -1)
+    guard = part.get("_ink")
+    if guard is not None and part.get("curveGuard"):
+        guard = curve_ink.Binding(piece, guard, part["curveGuard"])
+        piece = guard.fabric
     ys, xs = np.nonzero(mask)
     vmax = max(1.0, float(np.abs((xs - P[0]) * tn[0] + (ys - P[1]) * tn[1]).max())) if len(xs) else 1.0
     gain, pw, spread = float(mo.get("amp", 1.0)), float(mo.get("pw", 1.3)), float(mo.get("spread", 0.0))
@@ -1480,7 +1621,7 @@ def phys_part_frames_uncached(g0, mask, part, spec, n, hyst=0.2, anchors=(), zou
             th = math.degrees((dx * tn[0] + dy * tn[1]) / Leff) * (-1.0 if float(mo.get("dir", 1)) < 0 else 1.0)       # dir = -1 turns the other way
             th = max(-cap, min(cap, th))
             pa, ox_, oy_ = pose_at(own["keys"], i, n) if own is not None else (0.0, 0.0, 0.0)
-            res = transform_chain(piece, [(P, th + pa)])
+            res = ink_lines.rotation(piece, [(P, th + pa)], guard, transform_chain)
             return shift_nowrap(res, int(round(ox_)), int(round(oy_))), th
 
         frames, angles = zip(*pmap(rigid_frame, range(n)))
@@ -1592,6 +1733,8 @@ def phys_part_frames_uncached(g0, mask, part, spec, n, hyst=0.2, anchors=(), zou
         res = -np.ones_like(g0)
         box = res[y0:y1, x0:x1]
         box[ok] = piece[yi[ok], xi[ok]]
+        if "_ink" in part:
+            res = ink_lines.field(res,piece,guard,Q[i,0],Q[i,1],x0,y0)
         return posed(res, i)
     return pmap(moved, range(n)), anchor_shifts(Q, anchors, x0, y0)
 
@@ -1770,14 +1913,15 @@ def _squeeze_map(src, axis, step, bulge):
     return -max(0, dx), top - dy, u, v, ix, iy, valid
 
 
-def squeeze_part(piece, pal, mo, step):
+def squeeze_part(piece, pal, mo, step, guard=None):
     """Deform the selected layer in integer palette space, before posing and attachment."""
     if not step:
-        return piece
+        return ink_lines.resting(piece, guard)
     ys, xs = np.nonzero(piece >= 0)
     if not len(xs):
-        return piece
+        return ink_lines.resting(piece, guard)
     x0, y0 = xs.min(), ys.min()
+    piece = ink_lines.fabric(piece, guard)
     src = piece[y0:ys.max()+1, x0:xs.max()+1]
     h, w = src.shape
     axis = mo.get("axis", "x")
@@ -1837,6 +1981,9 @@ def squeeze_part(piece, pal, mo, step):
     clipped = np.full_like(piece, -1)
     x1, y1 = min(piece.shape[1], left + out.shape[1]), min(piece.shape[0], upper + out.shape[0])
     clipped[max(0, upper):y1, max(0, left):x1] = out[max(0, -upper):y1-upper, max(0, -left):x1-left]
+    if guard is not None:
+        y, x = np.indices(ix.shape)
+        return ink_lines.field(clipped, piece, guard, x+left-x0-ix, y+upper-y0-iy, left, upper)
     return clipped
 
 
@@ -1855,7 +2002,7 @@ def cut_body(g, masks, movers, overlay):
     return base, hole, painted
 
 
-def frame(g0, pal, spec, masks, i, n, phys=None, layers=None):
+def frame(g0, pal, spec, masks, i, n, phys=None, layers=None, passes=None, probe=None):
     """Render frame i of n from the pad-ed index grid g0, the parts spec and the per-part masks."""
     m, t = MARGIN, i / n
     movers = [p for p in spec["parts"] if p["motion"]["type"] in POSABLE]
@@ -1863,11 +2010,20 @@ def frame(g0, pal, spec, masks, i, n, phys=None, layers=None):
     layers = layers or {}
     base, hole, painted = cut_body(g0, masks, movers, layers.get("__body"))
 
-    def piece(q):                                  # the pixels a part is made of
+    def piece(q):
         return layers[q["name"]] if q["name"] in layers else np.where(masks[q["name"]], g0, -1)
     cache = phys if phys is not None else {}
     if "__fill" not in cache:                      # the same for every frame of the loop
-        cache["__fill"] = np.where(hole, inpaint_holes(base, hole), -1)
+        repaired = inpaint_holes(base, hole)
+        if (hole & (repaired < 0)).any():
+            selected = np.zeros_like(hole)
+            for mover in movers:
+                if mover["motion"]["type"] == "action":
+                    selected |= masks[mover["name"]]
+            inside = action_interior(base, hole, selected)
+            if (inside & (repaired < 0)).any():
+                repaired = inpaint_holes(repaired, inside, reach=None)
+        cache["__fill"] = np.where(hole, repaired, -1)
     fill = cache["__fill"]                         # only the newly filled hole pixels, at the very back
     bp = int(spec.get("blink_period", n))          # frames between blinks (default: once per loop)
     closed = 2 if i % bp == bp - 2 else (1 if i % bp == bp - 3 else 0)
@@ -1883,7 +2039,17 @@ def frame(g0, pal, spec, masks, i, n, phys=None, layers=None):
             eye_only |= masks[p["name"]]
         lvl = closed if style == "normal" else blink_level(style, i, bp)
         lids = [[(x + m, y + m) for x, y in ln] for p in grp for ln in (p.get("lids") or [])]
+        opened = base
         base = blink(base, pal, boxes, lvl, eye_only if eye_only.any() else None, lids)
+        if lvl == 1 and spec.get("_iris_lut"):
+            for p in grp:
+                if not p["motion"].get("irisLight"):
+                    continue
+                selected = masks[p["name"]]
+                for box in eye_boxes(selected):
+                    iris = iris_pixels(opened, pal, box, selected) & (base == opened)
+                    for c, tint in spec["_iris_lut"].items():
+                        base[iris & (opened == c)] = tint
     for p in spec["parts"]:                                        # twinkle: palette colours get lighter for a moment
         if p["motion"]["type"] == "twinkle":
             lv = twinkle_level(p["motion"], i, n)
@@ -1911,7 +2077,17 @@ def frame(g0, pal, spec, masks, i, n, phys=None, layers=None):
 
     byname = {p["name"]: p for p in spec["parts"]}
 
+    def sample(q):
+        # Native actions have their own contact/hold clock.
+        motion = q["motion"]
+        if motion["type"] == "action" and motion.get("action") != "impact":
+            return i
+        stride = min(max(1, int(q.get("pixelStep", 1))), 4, max(1, n//2))
+        return i - i % stride
+
     def angle(q):
+        i = sample(q)
+        t = i / n
         mo = q["motion"]
         if mo["type"] == "track":                       # per-frame angles, e.g. retargeted from MMD
             a_ = mo["angles"]
@@ -1928,7 +2104,7 @@ def frame(g0, pal, spec, masks, i, n, phys=None, layers=None):
         ps = poses.get(q["name"])
         if not ps:
             return
-        pa, ox_, oy_ = pose_at(ps["keys"], i, n)
+        pa, ox_, oy_ = pose_at(ps["keys"], sample(q), n)
         if pa:
             ops.append((ps["piv"], pa))
             off[0], off[1] = rot_vec(off, pa)
@@ -1941,52 +2117,127 @@ def frame(g0, pal, spec, masks, i, n, phys=None, layers=None):
         if a_ and (off[0] or off[1]):
             off[0], off[1] = rot_vec(off, a_)
 
-    def placed(res, ops, off):
-        res = transform_chain(res, ops) if any(a for _, a in ops) else res
+    def placed(res, ops, off, guard):
+        res = ink_lines.rotation(res, ops, guard, transform_chain)
         return shift_nowrap(res, int(round(off[0])), int(round(off[1])))
 
     attachments = (phys or {}).get("__anchors", {})
 
+    def protection(p, source):
+        if not p.get("lineGuard"):
+            return None
+        if not p.get("curveGuard"):
+            return pal
+        key = ("curveGuard", p["name"])
+        if key not in cache:
+            cache[key] = curve_ink.Binding(source, pal, p["curveGuard"])
+        return cache[key]
+
     def moved(p):
+        i = sample(p)
+        t = i / n
         off, ops = [0.0, 0.0], []
         mo = p["motion"]["type"]
         if mo == "phys":
             src = phys[p["name"]][i]                     # its own pose is already applied
         elif mo == "wave":
             pc = piece(p)
-            src = wave_part(pc, pc >= 0, p["motion"], p.get("pivot"), t)
+            src = wave_part(pc, pc >= 0, p["motion"], p.get("pivot"), t, protection(p, pc))
             posing(p, ops, off)
         else:
-            if mo == "squeeze":
+            action = p["motion"].get("action") if mo == "action" else None
+            if action == "ribbon":
+                motion = p["motion"]
+                every = max(1, min(n, int(motion.get("every", 2))))
+                tick = ((i + round(motion.get("phase", 0)*n)) % n) // every
+                key = ("ribbon", p["name"], tick)
+                if key not in cache:
+                    pc = piece(p)
+                    period = (n+every-1)//every
+                    cache[key] = part_actions.ribbon(pc, phys_geometry(pc >= 0, p), motion,
+                                                     tick / period, pal, protection(p, pc), ticks=period)
+                src = cache[key]
+            elif action == "ripple":
+                motion = p["motion"]
+                beat = part_actions.ripple_beat(motion, i, n)
+                key = ("ripple", p["name"], beat)
+                if key not in cache:
+                    pc = piece(p)
+                    cache[key] = part_actions.ripple(pc, phys_geometry(pc >= 0, p), motion,
+                                                     beat, n, protection(p, pc))
+                src = cache[key]
+            elif action == "impact":
+                motion = p["motion"]
+                amount = part_actions.impact_step(motion, i, n)
+                key = ("impact", p["name"], amount)
+                if key not in cache:
+                    pc = piece(p)
+                    cache[key] = part_actions.impact(pc, phys_geometry(pc >= 0, p), amount,
+                                                     motion.get("spreadHit", 70), protection(p, pc))
+                src = cache[key]
+            elif action in part_actions.MESH or action == "sweep":
+                motion = p["motion"]
+                step = part_actions.beat(motion, i, n)
+                level = round(motion.get("distance", 4) * part_actions.envelope(step, motion.get("pause", 20)))
+                key = ("mesh", p["name"], step if action == "sweep" else level)
+                if key not in cache:
+                    pc = piece(p)
+                    axis = phys_geometry(pc >= 0, p)
+                    if action == "sweep":
+                        lk = ("light", p["name"])
+                        if lk not in cache:
+                            cache[lk] = part_actions.sweep_lut(pc, pal, lighter_lut(pal))
+                        cache[key] = part_actions.sweep(ink_lines.resting(pc, protection(p, pc)), axis, step, motion.get("width", 3), cache[lk])
+                    else:
+                        cache[key] = part_actions.deform(pc, axis, action, level, protection(p, pc))
+                src = cache[key]
+            elif mo == "squeeze":
                 step = squeeze_step(p["motion"], i, n)
                 key = ("squeeze", p["name"], step)
                 if key not in cache:
-                    cache[key] = squeeze_part(piece(p), pal, p["motion"], step)
+                    pc = piece(p)
+                    cache[key] = squeeze_part(pc, pal, p["motion"], step, protection(p, pc))
                 src = cache[key]
             else:
                 src = piece(p)
             own = poses.get(p["name"])
             swinging(p, ops, off)
             bd = bends_at(own["keys"], i, n, own["segs"]) if own is not None and own.get("bone") is not None else []
+            if action in part_actions.BONES and bd:
+                auto = part_actions.bends(p["motion"], i, n, own["segs"])
+                bd = [a+b for a,b in zip(bd, auto)]
             if any(bd):
                 pa, x, y = pose_at(own["keys"], i, n)
-                src = bend_part(src, own["bone"], fine_angles(pa, bd, len(own["bone"]) - 1))
+                if action in part_actions.BONES:
+                    key = ("joints", p["name"], pa, tuple(bd))
+                    if key not in cache:
+                        cache[key] = bend_part(src, own["bone"], fine_angles(pa, bd, len(own["bone"]) - 1, p["motion"].get("focus", 50)), protection(p, src), action)
+                    src = cache[key]
+                else:
+                    src = bend_part(src, own["bone"], fine_angles(pa, bd, len(own["bone"]) - 1, p["motion"].get("focus", 50)), protection(p, src))
                 off[0] += x
                 off[1] += y
             else:
+                if (p.get("curveGuard") and p.get("lineGuard")
+                        and (mo == "none" or action in part_actions.BONES)):
+                    binding = protection(p, src)
+                    src = binding.draw(binding.fabric, lambda y, x: (y, x))
                 posing(p, ops, off)
 
         child = p
         for parent in part_parents(p, byname):
             shifts = attachments.get(child["name"])
             if shifts is not None:
-                dx, dy = shifts[i]
+                dx, dy = shifts[sample(parent)]
                 off[0] += dx
                 off[1] += dy
             swinging(parent, ops, off)
             posing(parent, ops, off)
             child = parent
-        res = placed(src, ops, off)
+        guard = pal if p.get("lineGuard") else None
+        if mo in ("swing", "track") and not bd:
+            guard = protection(p, src)
+        res = placed(src, ops, off, guard)
         if flags is None and p.get("parent"):
             owner = attachment_owner(p, "breath", byname)
             if owner.get("breath") is not None:
@@ -2013,11 +2264,15 @@ def frame(g0, pal, spec, masks, i, n, phys=None, layers=None):
     def head_region(g, heal):
         return shift_region(g, hm, hx, hy, heal) if hm is not None else g
 
+    if probe is not None:
+        # Inspect the selected layer before occlusion, shadows and timeline edits.
+        return headed(moved(byname[probe]), probe in att)
+
     zl = (phys or {}).get("__z", {})
 
     def lay(q):                                    # a part with depth passes in front of / behind the body frame by frame
         z = zl.get(q["name"])
-        return q.get("layer") if z is None else ("front" if z[i] > 0 else "back")
+        return q.get("layer") if z is None else ("front" if z[sample(q)] > 0 else "back")
     # Pixels painted by hand on the body layer inside a part's own hole are what that part used to hide, so they belong
     # right under the part. While the part is in front of the body that changes nothing; while it is behind (a back part,
     # or a part with depth swinging away) the body layer would otherwise cover the part with its own hole paint.
@@ -2032,14 +2287,37 @@ def frame(g0, pal, spec, masks, i, n, phys=None, layers=None):
                 taken |= sel
         if taken.any():
             base = np.where(taken, -1, base)
-    behind = []
+    # Record the frontmost part as the layers go down. This captures the
+    # actual result of physics, parent transforms, overlaps and depth swaps.
+    stack = [(None, head_region(bobbed(fill), False))]
     for p in back:
         if p["name"] in under:
-            behind.append(head_region(bobbed(under[p["name"]]), False))
-        behind.append(headed(moved(p), p["name"] in att))
-    order = ([head_region(bobbed(fill), False)] + behind
-              + [head_region(bobbed(base), True)] + [headed(moved(p), p["name"] in att) for p in movers if lay(p) != "back"])
-    return composite(order)
+            stack.append((None, head_region(bobbed(under[p["name"]]), False)))
+        stack.append((p, headed(moved(p), p["name"] in att)))
+    body = head_region(bobbed(base), True)
+    stack.append((None, body))
+    for p in movers:
+        if lay(p) != "back":
+            stack.append((p, headed(moved(p), p["name"] in att)))
+    if passes is not None:
+        owners = np.full(g0.shape, -1, np.int32)
+        ids = {p["name"]: j for j, p in enumerate(spec["parts"])}
+        visible = np.full_like(g0, -1)
+        for p, layer in stack:
+            hit = layer >= 0
+            visible[hit] = layer[hit]
+            owners[hit] = ids[p["name"]] if p else -1
+        # Embedded effects move with the body. Never claim a foreground layer.
+        exposed = (owners == -1) & (body >= 0)
+        for q in spec["parts"]:
+            if q["motion"]["type"] in POSABLE or not (q.get("shadow") or {}).get("enabled"):
+                continue
+            mark = np.where(base >= 0, masks[q["name"]].astype(int), -1)
+            mask = head_region(bobbed(mark), False) == 1
+            owners[exposed & mask] = ids[q["name"]]
+        passes.append(owners)
+        return visible
+    return composite([layer for _, layer in stack])
 
 
 def build_layers(g, pal, spec):
@@ -2075,6 +2353,31 @@ def build_layers(g, pal, spec):
                 a[y, x] = -1 if int(rgb) < 0 else ci(int(rgb))
         out["__body"] = pad(a, MARGIN, -2)
     return np.array(pal, np.uint8), out
+
+
+def guided_repair(spec, guide):
+    """Generate reversible body_ov edits scoped to one cut. Never use animated pixels as donors."""
+    g, pal = load_sprite(spec)
+    pal, layers = build_layers(g, pal, {"parts": [], "body_ov": spec.get("body_ov")})
+    masks = spec_masks(spec, g.shape)
+    cuts = [masks[p["name"]][MARGIN:-MARGIN, MARGIN:-MARGIN] for p in spec["parts"]
+            if p["motion"]["type"] in POSABLE]
+    target = masks[guide["part"]][MARGIN:-MARGIN, MARGIN:-MARGIN]
+    count = np.zeros_like(g, dtype=np.int32)
+    for cut in cuts:
+        count += cut
+    writable = target & (count == 1) & (g >= 0)
+    source = g.copy()
+    if "__body" in layers:
+        edits = layers["__body"][MARGIN:-MARGIN, MARGIN:-MARGIN]
+        if not guide.get("replace"):
+            writable &= edits == -2
+        source = np.where(edits == -2, g, edits)
+    rgb = pal.astype(np.int32) @ np.array([65536, 256, 1], np.int32)
+    donor = np.full_like(g, -1, dtype=np.int32)
+    valid = (source >= 0) & (count == 0)
+    donor[valid] = rgb[source[valid]]
+    return underpaint.guided(donor, target, writable, guide)
 
 
 def repair_body(spec):
@@ -2155,12 +2458,15 @@ def assign_shared_pixels(spec, g, masks, layers):
             claimed |= mask & (g >= 0)
 
 
-def render_frames(spec):
+def render_frames(spec, passes=None, probe=None):
     """Index grids (n, H, W; -1 = transparent) and the palette for a parts spec."""
     spec = with_room(apply_style(spec))
     g, pal = load_sprite(spec)
     pal, layers = build_layers(g, pal, spec)
     g0, masks = pad(g), spec_masks(spec, g.shape)
+    pal, iris_lut = iris_shades(g0, pal, spec, masks)
+    if iris_lut:
+        spec = dict(spec, _iris_lut=iris_lut)
     flags = breath_flags(spec, masks)
     if flags is not None:
         spec = dict(spec, _breath=flags)
@@ -2176,9 +2482,10 @@ def render_frames(spec):
     pose = {}
     for p in spec["parts"]:
         ks = pose_keys(p, n)
-        if ks and p["motion"]["type"] in POSABLE:
+        automatic = p["motion"]["type"] == "action" and p["motion"].get("action") in part_actions.BONES
+        if (ks or automatic) and p["motion"]["type"] in POSABLE:
             piv = pose_pivot(p, masks, pcs)
-            bent = any(any(k.get("b") or []) for k in ks)
+            bent = automatic or any(any(k.get("b") or []) for k in ks)
             pose[p["name"]] = {"keys": ks, "piv": piv, "segs": part_segs(p),
                                "bone": bone_points(p, masks, pcs, piv) if bent else None}
     if pose:
@@ -2199,6 +2506,8 @@ def render_frames(spec):
     def one_part(p):
         name = p["name"]
         z = {}
+        if p.get("lineGuard"):
+            p = dict(p,_ink=pal)
         resting = pcs[name]
         points = tuple(anchors.get(name, {}).values())
         fr, shifts = phys_part_frames(layers.get(name, resting), resting >= 0, p, spec, n, anchors=points, zout=z)
@@ -2216,10 +2525,40 @@ def render_frames(spec):
         phys["__anchors"] = attachments
     if zdepth:
         phys["__z"] = zdepth
-    grids = [frame(g0, pal, spec, masks, i, n, phys, layers) for i in range(n)]
+    grids = [frame(g0, pal, spec, masks, i, n, phys, layers, passes, probe) for i in range(n)]
+    if probe is not None:
+        return grids, pal
     if rkeys:                                            # the whole character, after everything else (hand edits: on top, as shown)
         grids = [shift_nowrap(g_, *root_px(rkeys, i, n)) for i, g_ in enumerate(grids)]
+        if passes is not None:
+            for i, owners in enumerate(passes):
+                passes[i] = shift_nowrap(owners, *root_px(rkeys, i, n))
     return apply_frame_edits(grids, pal, spec.get("frame_edits"))
+
+
+def motion_footprint(spec, name):
+    """Changed cells and the most changed pose, measured against source frame 1."""
+    if not any(p["name"] == name and p["motion"]["type"] in POSABLE for p in spec["parts"]):
+        raise ValueError("Select a movable layer")
+    frames, pal = render_frames(spec, probe=name)
+    hits = np.zeros_like(frames[0], dtype=np.int32)
+    peak, score = 0, 0
+    for i, grid in enumerate(frames[1:], 1):
+        diff = grid != frames[0]
+        hits += diff
+        changed = np.count_nonzero(diff)
+        if changed > score:
+            peak, score = i, changed
+    margin = MARGIN + room(spec)
+    area = np.s_[margin:-margin, margin:-margin]
+    strength = hits[area] / max(1, len(frames)-1)
+    rgba = np.zeros(strength.shape + (4,), np.uint8)
+    rgba[..., 0] = 255
+    rgba[..., 1] = 206 - 145 * strength
+    rgba[..., 2] = 53
+    rgba[..., 3] = np.where(strength > 0, 84 + 114 * strength, 0)
+    return (Image.fromarray(rgba), render_rgba(frames[peak][area], pal),
+            peak, int(np.count_nonzero(strength)))
 
 
 def apply_frame_edits(grids, pal, edits):
@@ -2322,12 +2661,12 @@ def decode_hand_frame(data_url, shape, pal, index):
     return g
 
 
-def timeline_frames(spec):
+def source_timeline(spec, passes=None):
     """The frames as they play: spec["timeline"] lists them in order, each {"g": k} (generated frame k of the physics
     loop, hand edits included) or {"h": "<png data url>"} (drawn by hand, the physics does not touch it), with an
     optional "ms" (default 1000 / fps). Without a timeline: the generated frames in order.
     Returns (grids, palette, durations in ms, kinds 'g' / 'h')."""
-    grids, pal = render_frames(spec)
+    grids, pal = render_frames(spec, passes)
     return arrange_timeline(grids, pal, spec)
 
 
@@ -2355,32 +2694,54 @@ def arrange_timeline(grids, pal, spec):
     return out, np.asarray(pal), durs, kinds
 
 
-def preview_sheet(spec):
+def timeline_frames(spec, source_png=None):
+    """Shade visible owners after timeline ordering, leaving hand frames intact."""
+    parts = spec["parts"]
+    if not any((p.get("shadow") or {}).get("enabled") for p in parts):
+        return source_timeline(spec)
+    owners = []
+    grids, pal, durs, kinds = source_timeline(spec, owners)
+    if source_png is not None:
+        _write_sheet(grids, pal, source_png)
+    timeline = spec.get("timeline")
+    labels = []
+    for i, kind in enumerate(kinds):
+        j = int(timeline[i].get("g", 0)) % len(owners) if timeline else i
+        labels.append(None if kind == "h" else owners[j])
+    output, pal = part_shadow.overlay(grids, np.asarray(pal), labels, parts, shift_nowrap)
+    return output, pal, durs, kinds
+
+
+def _write_sheet(grids, pal, buf):
+    g = np.concatenate(grids, axis=1)
+    render_rgba(g, np.asarray(pal)).save(buf, "PNG", compress_level=1)
+    return np.unique(g[g >= 0])
+
+
+def preview_sheet(spec, source_png=None):
     """The editor's live preview: every frame side by side as PNG bytes, and the same report as run(). Nothing is written
     to disk and no GIF is made (the page plays the sheet itself), so a change in the editor shows up sooner."""
-    grids, pal, durs, kinds = timeline_frames(spec)
+    grids, pal, durs, kinds = timeline_frames(spec, source_png)
     piv, bones = pose_pivots(spec)
+    count = int(spec.get("frames", 8))
+    auto = {p["name"]: [part_actions.bends(p["motion"], i, count, part_segs(p)) for i in range(count)]
+            for p in spec["parts"] if p["motion"]["type"] == "action"
+            and p["motion"].get("action") in part_actions.BONES}
     pal = np.asarray(pal)
     n = len(grids)
     h, w = grids[0].shape
-    g = np.concatenate(grids, axis=1)                    # frames side by side
-    a = np.zeros((h, w * n, 4), np.uint8)
-    m = g >= 0
-    a[m, :3] = pal[g[m]]
-    a[m, 3] = 255
     buf = io.BytesIO()
-    Image.fromarray(a, "RGBA").save(buf, "PNG", compress_level=1)
-    used = np.unique(g[m])
+    used = _write_sheet(grids, pal, buf)
     cols = len(np.unique(pal[used].reshape(-1, 3), axis=0)) if len(used) else 0
     return buf.getvalue(), {"frames": n, "size": [w, h], "colors_used": cols, "palette": int(len(pal)),
-                            "durations": [round(d, 2) for d in durs], "kinds": kinds, "pivots": piv, "bones": bones, "sub": SUB}
+                            "durations": [round(d, 2) for d in durs], "kinds": kinds, "pivots": piv, "bones": bones, "autoBends": auto, "sub": SUB}
 
 
 def run(spec, out, scale=5):
     """Render a parts spec to out/: frames, sheet, preview.gif, rig.json. Returns a small report."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    grids, pal = render_frames(spec)
+    grids, pal, durs, _ = timeline_frames(spec)
     n = len(grids)
     imgs = []
     for i, g in enumerate(grids):
@@ -2394,7 +2755,7 @@ def run(spec, out, scale=5):
     sheet.save(out / "sheet.png")
     gifs = [preview(im, scale) for im in imgs]
     gifs[0].save(out / "preview.gif", save_all=True, append_images=gifs[1:],
-                 duration=1000 // int(spec.get("fps", 10)), loop=0)
+                 duration=[round(d) for d in durs], loop=0)
     cols = len(np.unique(np.concatenate([np.asarray(i)[np.asarray(i)[..., 3] > 0][:, :3] for i in imgs]), axis=0))
     (out / "rig.json").write_text(json.dumps(spec), encoding="utf-8")
     return {"frames": n, "size": [w, h], "colors_used": cols, "palette": int(len(pal))}

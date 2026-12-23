@@ -3,7 +3,7 @@
 
      const pad = new PixelPad({wrap, canvas, w, h, onChange, onHover, onPick, onTool})
      pad.tool = 'pencil' | 'eraser' | 'fill' | 'line' | 'rect' | 'pick' | 'select' | 'move'
-     pad.color = [r, g, b, 255]; pad.brush = 1..3; pad.mirror = bool; pad.perfect = bool; pad.grid = bool
+     pad.color = [r, g, b, 255]; pad.brush = 1..33; pad.mirror = bool; pad.perfect = bool; pad.grid = bool
      pad.setImage(rgba Uint8ClampedArray, w, h)   pad.data (RGBA, w*h*4)   pad.undo() / pad.redo()
      pad.ref = an image drawn under the picture (tracing; never part of it), pad.refAlpha, pad.refOn
      pad.under = [{data, alpha, tint: [r, g, b]}]   pictures drawn faintly underneath (onion skin)

@@ -17,6 +17,21 @@ type 'squeeze' (x: pinch both sides, y: press down, z: push into the picture).
 _PRESS = {"type": "squeeze", "amount": 3, "bulge": -1, "hold": 25, "phase": 0.0, "lighting": "shade", "layer": "front"}
 
 PRESETS = {
+    "strip_wave": {"type":"action", "action":"ribbon", "tile":"曲面波浪", "label":"曲面波浪",
+               "layer":"front", "keywords":[], "travel":5, "waves":1, "twist":42,
+               "lighting":"shade", "crisp":True, "every":2, "phase":0},
+    "ripple": {"type":"action", "action":"ripple", "layer":"front", "tile":"局部拍击",
+               "label":"局部拍击", "keywords":[], "radius":32, "rings":5, "force":5, "stop":2,
+               "every":2, "spreadHit":45, "retention":60, "phase":0},
+    "impact": {"type": "action", "action": "impact", "layer": "front", "tile": "拍击回弹", "label": "拍击回弹",
+               "keywords": [], "force": 9, "dwell": 1, "gap": 3, "echoes": 4, "retention": 60, "spreadHit": 70, "phase": 0},
+    "hinge": {"type": "action", "action": "hinge", "layer": "front", "tile": "定点屈伸", "label": "定点屈伸", "keywords": [], "pause": 20, "every": 2, "phase": 0, "turn": 24, "joint": 0.5, "focus": 95},
+    "curl": {"type": "action", "action": "curl", "layer": "front", "tile": "逐段卷起", "label": "逐段卷起", "keywords": [], "pause": 20, "every": 2, "phase": 0, "turn": 45},
+    "flick": {"type": "action", "action": "flick", "layer": "front", "tile": "蓄力甩动", "label": "蓄力甩动", "keywords": [], "pause": 20, "every": 2, "phase": 0, "turn": 28},
+    "fan": {"type": "action", "action": "fan", "layer": "front", "tile": "扇形展开", "label": "扇形展开", "keywords": [], "pause": 20, "every": 2, "phase": 0, "distance": 4},
+    "extend": {"type": "action", "action": "extend", "layer": "front", "tile": "沿轴伸缩", "label": "沿轴伸缩", "keywords": [], "pause": 20, "every": 2, "phase": 0, "distance": 4},
+    "inflate": {"type": "action", "action": "inflate", "layer": "front", "tile": "中段鼓起", "label": "中段鼓起", "keywords": [], "pause": 20, "every": 2, "phase": 0, "distance": 3},
+    "sweep": {"type": "action", "action": "sweep", "layer": "front", "tile": "逐格扫光", "label": "逐格扫光", "keywords": [], "pause": 20, "every": 2, "phase": 0, "width": 3},
     "hair_short": {"tile": "轻跟随", "label": "刘海 / 短发", "type": "phys", "soft": 0.35, "amp": 1.0, "spread": 0.0, "layer": "front",
                    "keywords": ["刘海", "短发", "bangs", "hair"], "hint": "紧跟身体，末端慢半拍。适合刘海、短发、蝴蝶结"},
     "hair_long": {"tile": "飘动", "label": "长发 / 马尾", "type": "phys", "soft": 0.65, "amp": 0.7, "spread": 0.0, "layer": "back",
@@ -80,6 +95,16 @@ STYLES = {
 # One tile per ALGORITHM. Hair, ribbon, skirt, tail, ahoge, bell ... are all "follow": the same spring, only the numbers differ
 # (softness, amplitude, ringing, ripple, depth), so they are sliders under ONE tile, not twelve tiles that look alike.
 ALGOS = {
+    "ribbon": {"tile":"曲面波浪", "hint":"从固定端向末端画箭头。细发丝自动限制压缩，扭转角为上限。"},
+    "ripple": {"tile":"局部拍击", "hint":"从固定端拖到受击点。先压住中心，再分圈扩散。建议 32 帧。"},
+    "impact": {"tile": "拍击回弹", "hint": "箭头从固定端指向受击端。瞬间压缩后反向回弹，余震逐次减弱。建议使用 24 帧以上。"},
+    "hinge": {"tile": "定点屈伸", "hint": "固定第一段，在选定关节弯折。适合手肘、手腕、机械臂。"},
+    "curl": {"tile": "逐段卷起", "hint": "根部保持不动，各关节依次卷起。沿发束或缎带画一条骨骼曲线。"},
+    "flick": {"tile": "蓄力甩动", "hint": "反向预备，快速甩出，末端晚一拍收住。适合尾巴、发梢。"},
+    "fan": {"tile": "扇形展开", "hint": "根部固定，末端向两侧展开。负值收拢。"},
+    "extend": {"tile": "沿轴伸缩", "hint": "沿箭头拉长或缩短，根部不动。适合袖口、抽拉机构。"},
+    "inflate": {"tile": "中段鼓起", "hint": "固定两端，改变中间宽度。负值收腰。"},
+    "sweep": {"tile": "逐格扫光", "hint": "按箭头方向扫过一道亮带，沿用原色板，不移动轮廓。"},
     "follow": {"tile": "物理跟随", "hint": "像弹簧一样跟着身体的呼吸和晃动。头发、丝带、裙摆、尾巴、呆毛、铃铛都用它，区别只在下面的滑块。"},
     "rigid": {"tile": "摆动", "hint": "不会弯的东西绕一个固定轴整体转，转多少由身体的呼吸和晃动带动。适合手臂。固定轴在图上用圆圈标出，可以拖动。"},
     "pulse": {"tile": "抖动", "hint": "大部分时间不动，偶尔抖两下，绕固定轴。适合猫耳。"},

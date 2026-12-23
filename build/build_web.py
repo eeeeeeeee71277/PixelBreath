@@ -45,7 +45,7 @@ PYODIDE_CORE = {                                                # file -> SHA-25
 }
 PYODIDE_PACKAGES = ["numpy", "pillow"]                          # what worker.js loads (their dependencies come along)
 
-ENGINE = ["paths.py", "version.py", "motion_presets.py", "sprite_rig.py", "normalize_sprite.py"]
+ENGINE = ["paths.py", "version.py", "motion_presets.py", "sprite_rig.py", "part_actions.py", "underpaint.py", "part_shadow.py", "ink_lines.py", "curve_ink.py", "normalize_sprite.py"]
 PAGE_EXT = {".html", ".js", ".css"}
 
 ROUTES = r"(?:api/|anim\b|grid\b|help/en\b|help\b|draw\b|start\b|theme\.css|icons\.js|i18n\.js|lang_en\.js|pixelpad\.js|smartwand\.js)"

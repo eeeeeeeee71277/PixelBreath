@@ -77,7 +77,7 @@
 
 <div id="optbar">
   <span id="toolName"></span>
-  <span class="grp" id="brushGrp">笔刷 <button class="sm" data-b="1">1</button><button class="sm" data-b="2">2</button><button class="sm" data-b="3">3</button></span>
+  <span class="grp" id="brushGrp">笔刷 <button class="sm" data-b="1">1</button><button class="sm" data-b="2">2</button><button class="sm" data-b="3">3</button><select id="brushSize" aria-label="笔刷"></select></span>
   <label title="画一边，另一边自动对称（以画布中线为轴）"><input type="checkbox" id="mirror"> 左右镜像</label>
   <label title="画斜线时自动去掉台阶拐角上多出来的像素，线条更干净（只对 1 格铅笔）"><input type="checkbox" id="perfect" checked> 像素完美</label>
   <label title="放大到一定倍数后显示像素格"><input type="checkbox" id="grid" checked> 网格</label>
@@ -183,7 +183,9 @@ function setTool(t){
   $('brushGrp').style.visibility = (t === 'pencil' || t === 'eraser') ? '' : 'hidden';
 }
 document.querySelectorAll('#toolbox [data-t]').forEach(b=>b.onclick = ()=>{ setTool(b.dataset.t); PXI.sfx('tool'); });
-function setBrush(n){ pad.brush = n; document.querySelectorAll('[data-b]').forEach(b=>b.classList.toggle('on', +b.dataset.b === n)); pad.draw(); }
+for(let n=1;n<=33;n++)$('brushSize').add(new Option(n,n));
+$('brushSize').onchange=()=>setBrush(+$('brushSize').value);
+function setBrush(n){ $('brushSize').value=n; pad.brush = n; document.querySelectorAll('[data-b]').forEach(b=>b.classList.toggle('on', +b.dataset.b === n)); pad.draw(); }
 document.querySelectorAll('[data-b]').forEach(b=>b.onclick = ()=>setBrush(+b.dataset.b));
 $('mirror').onchange = ()=>{ pad.mirror = $('mirror').checked; pad.draw(); };
 $('perfect').onchange = ()=>{ pad.perfect = $('perfect').checked; };
@@ -276,7 +278,7 @@ addEventListener('keydown', e=>{
   }
   if(e.key === ' '){ e.preventDefault(); if(!e.repeat) pad.setSpace(true); return; }
   if(KEYS[k] && !e.altKey){ setTool(KEYS[k]); PXI.sfx('tool'); return; }
-  if(e.key === '[' || e.key === ']'){ setBrush(Math.max(1, Math.min(3, pad.brush + (e.key === ']' ? 1 : -1)))); return; }
+  if(e.key === '[' || e.key === ']'){ setBrush(Math.max(1, Math.min(33, pad.brush + (e.key === ']' ? 1 : -1)))); return; }
   if(e.key === '0'){ pad.fit(); return; }
   if(e.key === '=' || e.key === '+'){ pad.setZoom(pad.zoom + 1); return; }
   if(e.key === '-'){ pad.setZoom(pad.zoom - 1); return; }
